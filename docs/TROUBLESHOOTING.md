@@ -195,6 +195,9 @@ These refusals come from policy settings, not from faults.
 | Text ends with `[Truncated]` and a completeness notice listing `response: cut at N characters` | The result is longer than `MAX_TOOL_RESPONSE_CHARS` | Use a smaller `limit`, a shorter time range, or `compact=true` |
 | Text ends with `[Result completeness: PARTIAL]` | Part of the data could not be read: failed Indexer shards, a timed-out search, Manager API `failed_items`, or a failed sub-query in a composite tool. Each line names the part and the error | Fix the cause the line names (Indexer cluster health, an unreachable node, credentials), then run the tool again. Until then, treat the listed parts as unknown |
 | `search_external_context` returns `"enabled": false` | `YDC_API_KEY` is not set | Set it, or hide the tool with `WAZUH_DISABLED_TOOLS` |
+| `lookup_threat_intel` is not in the tool list | `WAZUH_THREAT_INTEL` is not `true`, or `WAZUH_TOOLSETS` leaves out `threat_intel` | Set `WAZUH_THREAT_INTEL=true` and the provider keys |
+| `lookup_threat_intel` returns `not_sent` | The IP is private or reserved, the name is internal, or the URL carries credentials | Expected: these are never sent. Use `check_ioc_reputation` for what your own data says |
+| A provider shows `rate_limited` | The free-tier quota is spent (VirusTotal: 4 a minute, 500 a day) | Wait, raise `WAZUH_THREAT_INTEL_CACHE_HOURS`, or use a paid key |
 
 Active-response tools report `execution_status: "dispatched"`: Wazuh accepted the command for delivery. To confirm the effect on the agent, use the matching `wazuh_check_*` tool.
 
@@ -202,7 +205,7 @@ Active-response tools report `execution_status: "dispatched"`: Wazuh accepted th
 
 - **The client cannot reach the server.** The MCP endpoint is `/mcp` (`/` also works; `/sse` returns 410), and the server itself speaks plain HTTP only. A client that requires HTTPS or runs outside your network needs a TLS-terminating reverse proxy in front of it. See [Claude Integration](CLAUDE_INTEGRATION.md) for client-specific setup.
 - **The connector gets a 403 `Origin not allowed`.** Add the client's origin to `ALLOWED_ORIGINS`. Matching is exact.
-- **Tools list is shorter than expected.** `tools/list` returns only what the token's scopes allow (42 read tools and 14 write tools) and what `WAZUH_TOOLSETS` / `WAZUH_DISABLED_TOOLS` leave enabled.
+- **Tools list is shorter than expected.** `tools/list` returns only what the token's scopes allow (42 read tools and 14 write tools) and what `WAZUH_TOOLSETS` / `WAZUH_DISABLED_TOOLS` leave enabled. `lookup_threat_intel` is listed only when `WAZUH_THREAT_INTEL=true`.
 
 ## Collecting information for a bug report
 

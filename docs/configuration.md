@@ -215,7 +215,7 @@ With `REDIS_URL` set, the server starts even if Redis is unreachable. While Redi
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WAZUH_TOOLSETS` | `all` | Comma-separated toolsets to expose: `alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `compliance`, `system`, `response`, or `all`. Unknown names fail startup |
+| `WAZUH_TOOLSETS` | `all` | Comma-separated toolsets to expose: `alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `threat_intel`, `compliance`, `system`, `response`, or `all`. Unknown names fail startup |
 | `WAZUH_DISABLED_TOOLS` | *(none)* | Comma-separated tool names to hide, applied after `WAZUH_TOOLSETS`. Unknown names fail startup |
 | `MAX_TOOL_RESPONSE_CHARS` | `1000000` | Maximum characters in one tool result (positive integer). Longer results are cut, with a note asking the caller to narrow the query |
 | `WAZUH_ATTACK_TACTIC_WEIGHTS` | *(defaults)* | *Strict.* Weights `get_attack_chains` gives ATT&CK tactics, as comma-separated `tactic=weight` with a tactic name or ID, e.g. `Lateral Movement=8,TA0040=10`. Unlisted tactics keep their [default](api/security-analysis.md#score). Weights are numbers from 0 to 100; an unknown tactic or a bad weight fails startup |
@@ -225,7 +225,7 @@ With `REDIS_URL` set, the server starts even if Redis is unreachable. While Redi
 How tool exposure works:
 
 - **Hidden tools** are removed from `tools/list`. A `tools/call` for one returns an `isError` result: `Tool '<name>' is disabled on this server`. Scope filtering still applies to the tools that remain.
-- **Catalogue size:** the full catalogue of 57 tools is about 35 KB of JSON and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
+- **Catalogue size:** the full catalogue of 58 tools is about 35 KB of JSON and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
 - **External traffic:** `web_search` (`search_external_context`) is the only toolset that sends data outside your network. Drop it for air-gapped deployments.
 - **Annotations and schemas:** every tool carries MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and a closed input schema (`additionalProperties: false`). Annotations are hints for clients; the server still enforces authorization by scope.
 
@@ -309,6 +309,28 @@ This server does the same when you set it up. It is off by default: without `WAZ
 | `WAZUH_VULN_INTEL_VERIFY_SSL` | `true` | *Strict.* Verify the TLS certificate of the feed URLs |
 
 With `WAZUH_VULN_INTEL=true` the server downloads both feeds whole and looks CVEs up locally: no CVE id, host name or other data from your Wazuh is sent. The container needs outbound HTTPS to `www.cisa.gov` and `epss.empiricalsecurity.com` (it redirects to the dated file on the same host), or the two URLs pointed at an internal mirror or a mounted file. The feeds take about 2 MB and 3 MB to download and about 10 MB of memory once loaded.
+
+### External threat intelligence
+
+`lookup_threat_intel` sends an indicator from your Wazuh data to third-party services, so it is off and unlisted until an operator turns it on. Settings are checked at startup: an unknown provider, a listed provider without its key, or a bad value stops the server.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WAZUH_THREAT_INTEL` | `false` | Lists `lookup_threat_intel` and allows lookups |
+| `WAZUH_THREAT_INTEL_PROVIDERS` | `virustotal` | Comma-separated: `virustotal`, `abuseipdb`, `greynoise`, `otx`. The tool asks all of them unless the caller names a subset |
+| `VIRUSTOTAL_API_KEY` | *(none)* | Required when `virustotal` is listed |
+| `ABUSEIPDB_API_KEY` | *(none)* | Required when `abuseipdb` is listed |
+| `GREYNOISE_API_KEY` | *(none)* | Optional; without it the Community API allows only a few lookups a day |
+| `OTX_API_KEY` | *(none)* | Optional; sent when set |
+| `WAZUH_THREAT_INTEL_CACHE_HOURS` | `24` | How long answers (found and not found) are kept in memory, 0 to 720. Errors and rate limits are not cached |
+| `WAZUH_THREAT_INTEL_INTERNAL_DOMAINS` | *(none)* | Extra comma-separated domain suffixes that are never sent, added to the built-in `local`, `localhost`, `localdomain`, `lan`, `home`, `home.arpa`, `internal`, `intranet`, `corp`, `private`, `arpa` |
+
+Before you turn it on:
+
+- **VirusTotal's terms.** The free public API may not be used in commercial products or business workflows; use a premium key for that. VirusTotal shares what is looked up with its community, so do not look up indicators that identify you, your customers or a live investigation you need to keep quiet.
+- **Free-tier limits.** VirusTotal public: 4 lookups a minute, 500 a day. AbuseIPDB free: 1,000 checks a day. GreyNoise Community: 50 a week with a key (business e-mail accounts only). The cache spares these.
+- **What is never sent.** Non-global IP addresses (private, loopback, link-local, carrier-grade NAT, documentation and other reserved ranges), single-label names and names under the internal suffixes above, and URLs whose host is one of those or that carry a user name or password. The fragment of a URL is dropped. The tool says why it sent nothing.
+- **Audit.** Every outbound lookup is written to the audit log with the provider, type and indicator. API keys are sent only in request headers and are never logged.
 
 ## Docker Compose variables
 

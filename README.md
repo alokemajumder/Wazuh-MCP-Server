@@ -26,7 +26,7 @@ Let your Agents or an MCP client — Claude, Open WebUI backed by a local model,
 
 ## Overview
 
-- **61 tools** in 8 toolsets: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 10 guided prompts (including SOC workflows for alert triage, incident response, brute force, IOC investigation and shift handover), 7 resources and 3 resource templates.
+- **62 tools** in 8 toolsets: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 10 guided prompts (including SOC workflows for alert triage, incident response, brute force, IOC investigation and shift handover), 7 resources and 3 resource templates.
 - **Vulnerability priority:** optional CISA KEV and FIRST EPSS data on every vulnerability result, and `get_vulnerability_priorities`, which ranks every open CVE by exploitation evidence instead of CVSS alone. The feeds are downloaded whole once a day (or read from a local mirror), so CVE lookups stay on the server.
 - **Read-only by default.** The 14 state-changing tools require the `wazuh:write` scope, which is never granted implicitly.
 - **MCP transport:** Streamable HTTP at `/mcp`. Serves protocol revision 2026-07-28 (stateless requests) and the `initialize` handshake for 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. The legacy HTTP+SSE endpoint `/sse` returns `410 Gone`.
@@ -155,6 +155,7 @@ For smaller models, expose fewer tools with `WAZUH_TOOLSETS` / `WAZUH_DISABLED_T
 ## Tools
 
 57 tools, grouped into toolsets that can be enabled with `WAZUH_TOOLSETS` (comma-separated; default all). **R** = `wazuh:read`, **W** = `wazuh:write`.
+56 tools (57 with `WAZUH_THREAT_INTEL=true`), grouped into toolsets that can be enabled with `WAZUH_TOOLSETS` (comma-separated; default all). **R** = `wazuh:read`, **W** = `wazuh:write`.
 
 | Toolset | Count | Tools |
 |---------|-------|-------|
@@ -167,6 +168,7 @@ For smaller models, expose fewer tools with `WAZUH_TOOLSETS` / `WAZUH_DISABLED_T
 | `analysis` | 6 R | `analyze_security_threat`, `get_entity_timeline` (one IP, agent or user in time order), `check_ioc_reputation`, `perform_risk_assessment`, `get_top_security_threats`, `generate_security_report` |
 | `analysis` | 6 R | `analyze_security_threat`, `get_attack_chains` (ATT&CK tactic progression per agent, IP or user), `check_ioc_reputation`, `perform_risk_assessment`, `get_top_security_threats`, `generate_security_report` |
 | `web_search` | 1 R | `search_external_context` — You.com web search; returns a "not enabled" result unless `YDC_API_KEY` is set |
+| `threat_intel` | 1 R | `lookup_threat_intel` — looks an IP, domain, hash or URL up with VirusTotal (default), and optionally AbuseIPDB, GreyNoise and AlienVault OTX. Listed only when `WAZUH_THREAT_INTEL=true`; private IPs and internal names are never sent |
 | `compliance` | 6 R | `run_compliance_check` (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO27001), `get_iso27001_dashboard`, `get_iso27001_control_detail`, `get_iso27001_gap_analysis`, `get_iso27001_alerts`, `get_sca_policy_checks` |
 | `system` | 11 R | `get_wazuh_statistics`, `get_wazuh_weekly_stats`, `get_wazuh_cluster_health`, `get_wazuh_cluster_nodes`, `get_wazuh_rules_summary`, `get_wazuh_remoted_stats`, `get_wazuh_log_collector_stats`, `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs`, `validate_wazuh_connection`, `check_index_schema` — Indexer fields the tools depend on |
 | `response` — containment | 9 W | `wazuh_block_ip`, `wazuh_isolate_host`, `wazuh_kill_process`, `wazuh_disable_user`, `wazuh_quarantine_file`, `wazuh_firewall_drop`, `wazuh_host_deny`, `wazuh_active_response`, `wazuh_restart` |
@@ -175,6 +177,8 @@ For smaller models, expose fewer tools with `WAZUH_TOOLSETS` / `WAZUH_DISABLED_T
 
 - Totals: 43 read tools, 14 write tools. Tokens without `wazuh:write` do not see the write tools in `tools/list`.
 - In multi-cluster mode a 58th tool, `list_wazuh_clusters` (`system`, read), is added and every tool accepts an optional `cluster_id`.
+- Totals: 42 read tools (43 with threat intel on), 14 write tools. Tokens without `wazuh:write` do not see the write tools in `tools/list`.
+- In multi-cluster mode a 57th tool, `list_wazuh_clusters` (`system`, read), is added and every tool accepts an optional `cluster_id`.
 - `WAZUH_DISABLED_TOOLS` hides individual tools. Hidden tools are removed from `tools/list` and refused by `tools/call`; unknown toolset or tool names stop the server at startup.
 - Every tool carries MCP annotations derived from its scope: read tools are `readOnlyHint: true`; containment tools are `destructiveHint: true`; rollback tools are `destructiveHint: false`; only `search_external_context` is `openWorldHint: true`.
 - Input schemas are closed (`additionalProperties: false`); undeclared arguments are refused.
@@ -241,6 +245,7 @@ All settings are environment variables (usually via `.env`). The ones most deplo
 | `WAZUH_CLUSTERS_FILE` | `./config/clusters.json` | Multi-cluster topology; single-cluster mode when absent |
 | `RESPONSE_FORMAT` | `json` | `gcf` encodes alert, event and vulnerability collections in the compact GCF format (lossless; falls back to JSON if the encoder is unavailable) |
 | `YDC_API_KEY` | — | Enables `search_external_context` |
+| `WAZUH_THREAT_INTEL` | `false` | Lists `lookup_threat_intel`; then `VIRUSTOTAL_API_KEY` is required (see [configuration](docs/configuration.md#external-threat-intelligence)) |
 
 Complete reference, including OAuth TTLs, rate limits, sessions and active-response settings: [Configuration Guide](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/configuration.md). Multi-cluster setup: [Multi-Cluster Guide](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/MULTI_CLUSTER.md) and [`config/clusters.json.example`](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/config/clusters.json.example).
 

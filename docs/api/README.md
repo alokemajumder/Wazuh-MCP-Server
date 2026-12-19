@@ -1,6 +1,7 @@
 # Tool Reference
 
 Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 57 tools; a 58th, `list_wazuh_clusters`, is added only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 56 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
 
 Every parameter, type, default and limit on these pages is taken from the server's `tools/list` output and the handler code in `src/wazuh_mcp_server/server.py`. Example outputs were produced by running the real handlers against stubbed Wazuh Manager and Indexer responses.
 
@@ -16,6 +17,7 @@ Supported Wazuh versions: 4.8.0 – 4.14.11 and 5.0.0. Where a tool behaves diff
 | [Security analysis](security-analysis.md) | `analysis`, `web_search` | 6 |
 | [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 3 |
 | [Security analysis](security-analysis.md) | `analysis`, `web_search` | 7 |
+| [Security analysis](security-analysis.md) | `analysis`, `web_search`, `threat_intel` | 7 |
 | [Compliance and reporting](compliance-reporting.md) | `compliance` | 6 |
 | [System monitoring](system-monitoring.md) | `system` | 9 (+ `list_wazuh_clusters`) |
 | [Manager logs](log-management.md) | `system` | 2 |
@@ -49,6 +51,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_entity_timeline` | read | Indexer, Manager API | [security-analysis](security-analysis.md#get_entity_timeline) |
 | `get_attack_chains` | read | Indexer | [security-analysis](security-analysis.md#get_attack_chains) |
 | `check_ioc_reputation` | read | Indexer | [security-analysis](security-analysis.md#check_ioc_reputation) |
+| `lookup_threat_intel` | read | VirusTotal, AbuseIPDB, GreyNoise, OTX (opt-in) | [security-analysis](security-analysis.md#lookup_threat_intel) |
 | `perform_risk_assessment` | read | Manager + Indexer | [security-analysis](security-analysis.md#perform_risk_assessment) |
 | `get_top_security_threats` | read | Indexer | [security-analysis](security-analysis.md#get_top_security_threats) |
 | `generate_security_report` | read | Manager + Indexer | [security-analysis](security-analysis.md#generate_security_report) |
@@ -200,7 +203,7 @@ Note: The /vulnerability API was removed in Wazuh 4.8.0. Vulnerability data must
 ## Access control
 
 - **Scopes.** Read tools need `wazuh:read`; the 14 state-changing active-response tools need `wazuh:write`. Write tools are hidden from `tools/list` for tokens without `wazuh:write`, and a call to one is refused.
-- **Toolsets.** `WAZUH_TOOLSETS` limits exposure to the named toolsets (`alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `compliance`, `system`, `response`); `WAZUH_DISABLED_TOOLS` removes individual tools. Hidden tools are removed from `tools/list` and refused by `tools/call`.
+- **Toolsets.** `WAZUH_TOOLSETS` limits exposure to the named toolsets (`alerts`, `agents`, `vulnerabilities`, `analysis`, `web_search`, `threat_intel`, `compliance`, `system`, `response`); `WAZUH_DISABLED_TOOLS` removes individual tools. Hidden tools are removed from `tools/list` and refused by `tools/call`.
 - **Confirmation gate.** Every write tool advertises an optional boolean `confirm` parameter. The gate is on by default when `ENVIRONMENT=production` (as in the shipped `compose.yml`) and off otherwise; `WAZUH_REQUIRE_ACTION_CONFIRMATION=true` or `false` overrides the default. While it is on, a write-tool call without `confirm: true` is refused with:
 
   ```text

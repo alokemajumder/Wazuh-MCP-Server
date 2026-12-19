@@ -122,7 +122,8 @@ Compact results are serialized without indentation. Pass `"compact": false` for 
 | `agents` | 7 |
 | `vulnerabilities` | 3 |
 | `analysis` | 5 |
-| `web_search` | 1 (`search_external_context`, the only tool that sends data off-box, to You.com) |
+| `web_search` | 1 (`search_external_context`; sends the query to You.com) |
+| `threat_intel` | 1 (`lookup_threat_intel`; sends the indicator to the configured threat-intel services, listed only when `WAZUH_THREAT_INTEL=true`) |
 | `compliance` | 6 |
 | `system` | 10, plus `list_wazuh_clusters` in multi-cluster mode |
 | `response` | 19 (14 write tools and 5 read-only verification tools) |
@@ -134,7 +135,7 @@ WAZUH_DISABLED_TOOLS=wazuh_restart,wazuh_active_response
 
 ### Scopes
 
-Tools require `wazuh:read` (43 tools) or `wazuh:write` (14 tools). Write tools are omitted from `tools/list` for tokens without `wazuh:write`, and refused if called. Every write-tool call that passes the scope, confirmation and argument checks is logged to the `wazuh_mcp_server.audit` logger with the principal, session and arguments.
+Tools require `wazuh:read` (44 tools) or `wazuh:write` (14 tools). Write tools are omitted from `tools/list` for tokens without `wazuh:write`, and refused if called. Every write-tool call that passes the scope, confirmation and argument checks is logged to the `wazuh_mcp_server.audit` logger with the principal, session and arguments.
 
 ### Active-response guard-rails
 
@@ -198,7 +199,7 @@ The server is dual-era:
 |---------|---------|
 | Transport | Streamable HTTP on `/mcp` (POST, GET for SSE, DELETE). `/sse` returns `410`. |
 | Responses | POST requests are answered with JSON. GET with `Accept: text/event-stream` opens an SSE stream; GET without it returns `405`. |
-| Tools | 57 (58 in multi-cluster mode) |
+| Tools | 58 (59 in multi-cluster mode) |
 | Prompts | 10: `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation`, `shift_handover`, `security_investigation`, `threat_hunt`, `compliance_audit`, `vulnerability_assessment`, `iso27001_assessment` ([prompts](api/prompts.md)) |
 | Resources | 7 resources (including `wazuh://guide/analysis-rules`) and 3 resource templates; no subscriptions |
 | Completions | `completion/complete` |

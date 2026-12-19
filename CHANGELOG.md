@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Opt-in external threat intelligence.** New tool `lookup_threat_intel` (`threat_intel` toolset) looks an IP, domain, file hash or URL up with VirusTotal (default) and, if listed in `WAZUH_THREAT_INTEL_PROVIDERS`, AbuseIPDB, GreyNoise and AlienVault OTX, and combines the answers into `malicious`, `suspicious`, `no_detections` or `inconclusive`. Nothing is ever reported as clean: `no_detections` is qualified, and a provider without data, or one that failed or was rate-limited, gives no verdict. Off and unlisted unless `WAZUH_THREAT_INTEL=true`. Private and reserved IPs, internal names and URLs with credentials are never sent. Answers are cached (`WAZUH_THREAT_INTEL_CACHE_HOURS`, default 24) and each outbound call is audited. See [security analysis](docs/api/security-analysis.md#lookup_threat_intel) and [configuration](docs/configuration.md#external-threat-intelligence).
 - **Completeness notice.** A tool result that is missing parts ends with `[Result completeness: PARTIAL]` and one line per missing part with its cause, so missing data is not read as zero, clean or compliant. A result without the notice was read in full. It is added for:
   - Indexer searches answered with failed shards or a timed-out search (HTTP 200 with partial hits);
   - Manager API reads that return `failed_items`, including cached ones;

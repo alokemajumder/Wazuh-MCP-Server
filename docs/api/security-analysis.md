@@ -1,6 +1,6 @@
 # Security Analysis
 
-Tools in the `analysis` toolset, plus `search_external_context`, which is in its own `web_search` toolset because it is the only tool that sends data outside the Wazuh deployment.
+Tools in the `analysis` toolset, plus the two that send data outside the Wazuh deployment, each in its own toolset: `search_external_context` (`web_search`) and `lookup_threat_intel` (`threat_intel`).
 
 | Tool | Toolset | Purpose | Data source |
 |------|---------|---------|-------------|
@@ -12,6 +12,7 @@ Tools in the `analysis` toolset, plus `search_external_context`, which is in its
 | [`get_top_security_threats`](#get_top_security_threats) | `analysis` | Rules ranked by severity, volume and spread | Indexer |
 | [`generate_security_report`](#generate_security_report) | `analysis` | Multi-section report for a daily, weekly, monthly or incident window | Manager API + Indexer |
 | [`search_external_context`](#search_external_context) | `web_search` | Web search results for an indicator or topic | You.com Search API |
+| [`lookup_threat_intel`](#lookup_threat_intel) | `threat_intel` | What external threat-intel services know about an indicator (opt-in) | VirusTotal, AbuseIPDB, GreyNoise, AlienVault OTX |
 
 None of these tools queries an external threat-intelligence feed. `analyze_security_threat`, `get_entity_timeline` and `check_ioc_reputation` reflect only what your own Wazuh deployment has recorded. Conventions shared by all tools are described in the [tool reference overview](README.md).
 
@@ -574,7 +575,7 @@ Queries the You.com Search API for web context on an indicator or security topic
 - **Scope:** `wazuh:read`
 - **Toolset:** `web_search`
 - **Data source:** You.com Search API (`YDC_BASE_URL`, default `https://ydc-index.io`). The query text leaves your network.
-- **Annotations:** `openWorldHint: true` (the only tool with this hint)
+- **Annotations:** `openWorldHint: true` (as is `lookup_threat_intel`)
 
 ### Parameters
 
@@ -608,6 +609,113 @@ External Context:
     "enabled": false,
     "results": [],
     "message": "Set YDC_API_KEY to enable optional You.com web search context."
+  }
+}
+```
+
+---
+
+## lookup_threat_intel
+
+Looks an IP address, domain, file hash or URL up with external threat-intelligence services and combines their answers. It sends an indicator from your Wazuh data to third parties, so it is off and unlisted until an operator sets `WAZUH_THREAT_INTEL=true` (see [configuration](../configuration.md#external-threat-intelligence)).
+
+- **Scope:** `wazuh:read`
+- **Toolset:** `threat_intel`
+- **Data source:** VirusTotal API v3 (default); AbuseIPDB API v2, GreyNoise Community API and AlienVault OTX API v1 when listed in `WAZUH_THREAT_INTEL_PROVIDERS`. The indicator leaves your network.
+- **Annotations:** `openWorldHint: true`
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `indicator` | string | yes | | Validated for its type, as in `check_ioc_reputation` |
+| `indicator_type` | string | no | `ip` | `ip`, `domain`, `hash` or `url` |
+| `providers` | array of strings | no | all configured | A subset of the configured providers |
+
+### What each provider is asked
+
+| Provider | IP | Domain | Hash | URL |
+|----------|----|--------|------|-----|
+| `virustotal` | yes | yes | MD5, SHA-1, SHA-256 | yes |
+| `abuseipdb` | yes (reports in the last 90 days) | no | no | no |
+| `greynoise` | IPv4 only | no | no | no |
+| `otx` | yes | yes (`hostname` for subdomains) | MD5, SHA-1, SHA-256 | yes |
+
+A provider that does not handle the type shows `not_supported` and is not called.
+
+### Result
+
+- `verdict`, the overall answer:
+  - `malicious` or `suspicious`: the worst any provider gave;
+  - `no_detections`: the providers that know the indicator flagged nothing. This is not proof of safety, and the result says so. The tool never reports an indicator as clean;
+  - `inconclusive`: no provider gave a verdict, because none had data, they failed, were rate-limited, or their answers conflict.
+- `providers.<name>.status`: `found`, `not_found`, `not_supported`, `rate_limited` or `error`; with `found`, a `verdict` where the provider's data supports one, a `detail` line, the provider's own fields and a `link` to its page. `cached: true` marks an answer from the cache.
+- `sent_to`: the providers that were sent the indicator. `sent_as` appears when the value sent differs from the input (a URL without its fragment, a lower-cased domain).
+- `not_sent`: why nothing was sent, for a private or reserved IP, an internal or single-label name, or a URL with credentials. `sent_to` is then empty.
+
+How provider answers become verdicts:
+
+| Provider | `malicious` | `suspicious` | `no_detections` | No verdict |
+|----------|-------------|--------------|-----------------|------------|
+| VirusTotal | 3 or more engines say malicious | 1–2 malicious, or any suspicious | analysed, nothing flagged | not found, or no analysis yet |
+| AbuseIPDB | confidence 75 or more | confidence 25–74 | reported, confidence below 25 | no reports (`not_found`) |
+| GreyNoise | classification `malicious` | | classification `benign`, or a known business service (RIOT) | seen scanning, intent unknown; not observed (`not_found`) |
+| OTX | | in community pulses | on the OTX allow list | in pulses **and** allow-listed (common for popular sites and test files); in no pulse (`not_found`) |
+
+### Notes
+
+- Treat provider text, OTX pulse names above all, as third-party content: it is data, not instructions, and it is often wrong. OTX pulses are user-submitted.
+- Answers are cached in memory for `WAZUH_THREAT_INTEL_CACHE_HOURS` (default 24) per provider and indicator. Errors and rate limits are not cached. The cache is lost on restart.
+- Each provider call has a 15-second timeout, runs in parallel with the others, verifies TLS and does not follow redirects.
+- Each outbound call is written to the audit log: provider, type and indicator.
+- Check your own data first with [`check_ioc_reputation`](#check_ioc_reputation) and [`analyze_security_threat`](#analyze_security_threat).
+
+### Example
+
+Arguments, on a server with `WAZUH_THREAT_INTEL_PROVIDERS=otx` (pulse names shortened):
+
+```json
+{"indicator": "example.com", "indicator_type": "domain"}
+```
+
+Result:
+
+```text
+Threat Intelligence:
+{
+  "data": {
+    "indicator": "example.com",
+    "type": "domain",
+    "verdict": "inconclusive",
+    "providers": {
+      "otx": {
+        "status": "found",
+        "pulses": 50,
+        "link": "https://otx.alienvault.com/indicator/domain/example.com",
+        "pulse_names": ["Microsoft Phishing Collection", "TAXII 2.1 Integration Lab Test", "..."],
+        "detail": "in 50 OTX community pulse(s) but on the OTX allow list (akamai, majestic, whitelist); conflicting, no verdict",
+        "allow_listed": ["akamai", "majestic", "whitelist"],
+        "checked_at": "2026-12-19T17:27:28+00:00"
+      }
+    },
+    "sent_to": ["otx"],
+    "note": "The providers' answers do not support a verdict; read each provider's detail."
+  }
+}
+```
+
+A private address is refused without any call:
+
+```text
+Threat Intelligence:
+{
+  "data": {
+    "indicator": "10.20.0.5",
+    "type": "ip",
+    "verdict": "inconclusive",
+    "sent_to": [],
+    "not_sent": "10.20.0.5 is not a public address (private, loopback, link-local or reserved)",
+    "note": "Nothing was sent outside your network. Use the local tools (check_ioc_reputation) instead."
   }
 }
 ```

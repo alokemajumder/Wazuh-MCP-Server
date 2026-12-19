@@ -57,6 +57,9 @@ TOOLSETS: Dict[str, FrozenSet[str]] = {
     # Separate from "analysis" because it is the only tool that sends data off-box
     # (indicators go to You.com); air-gapped deployments can drop it on its own.
     "web_search": frozenset({"search_external_context"}),
+    # Also sends data off-box (indicators to VirusTotal and the other configured services), and
+    # only when WAZUH_THREAT_INTEL=true; listed apart so it can be dropped on its own.
+    "threat_intel": frozenset({"lookup_threat_intel"}),
     "compliance": frozenset(
         {
             "run_compliance_check",
@@ -125,7 +128,7 @@ REVERSAL_TOOLS: FrozenSet[str] = frozenset(
 )
 
 # Tools whose results depend on systems outside the Wazuh deployment.
-OPEN_WORLD_TOOLS: FrozenSet[str] = frozenset({"search_external_context"})
+OPEN_WORLD_TOOLS: FrozenSet[str] = frozenset({"search_external_context", "lookup_threat_intel"})
 
 
 def _split(raw: Optional[str]) -> list:

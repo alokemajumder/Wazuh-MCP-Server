@@ -509,6 +509,9 @@ class ServerConfig:
             enabled_tools = resolve_enabled_tools(os.getenv("WAZUH_TOOLSETS"), os.getenv("WAZUH_DISABLED_TOOLS"))
         except ValueError as e:
             raise ConfigurationError(str(e)) from e
+        if not env_bool("WAZUH_THREAT_INTEL", False):
+            # The only tool that sends indicators to third parties stays unlisted until switched on
+            enabled_tools = enabled_tools - {"lookup_threat_intel"}
 
         config = cls(
             MCP_HOST=os.getenv("MCP_HOST", "127.0.0.1"),
