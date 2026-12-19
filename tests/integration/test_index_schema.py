@@ -5,6 +5,7 @@ check_index_schema reports missing, partial, conflicting and non-aggregatable fi
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -226,7 +227,9 @@ class TestEmptyResultGuard:
         await _search(indexer, agent_id="001")
         await _search(indexer, agent_id="002")
         assert sum(1 for c in calls if c[1].endswith("/_field_caps")) == 1
-        indexer._field_caps_cache[wazuh_indexer.ALERTS_INDEX] = (0.0, ["a"], {"agent.id": {}})  # expired
+        # expired: older than the TTL on the monotonic clock (0.0 is not old enough on a host up < 10 minutes)
+        stale = time.monotonic() - wazuh_indexer.FIELD_CAPS_TTL_SECONDS - 1
+        indexer._field_caps_cache[wazuh_indexer.ALERTS_INDEX] = (stale, ["a"], {"agent.id": {}})
         await _search(indexer, agent_id="003")
         assert sum(1 for c in calls if c[1].endswith("/_field_caps")) == 2
 
