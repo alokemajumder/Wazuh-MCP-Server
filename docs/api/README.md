@@ -12,7 +12,7 @@ Supported Wazuh versions: 4.8.0 – 4.14.11 and 5.0.0. Where a tool behaves diff
 |------|-----------|-------|
 | [Alerts](alerts.md) | `alerts` | 5 |
 | [Agents](agents.md) | `agents` | 7 |
-| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 3 |
+| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 4 |
 | [Security analysis](security-analysis.md) | `analysis`, `web_search` | 6 |
 | [Compliance and reporting](compliance-reporting.md) | `compliance` | 6 |
 | [System monitoring](system-monitoring.md) | `system` | 8 (+ `list_wazuh_clusters`) |
