@@ -144,16 +144,18 @@ from the Wazuh API specification; use them to build a least-privilege API user (
 |---|---|---|
 | `POST /security/user/authenticate` | none | Exchanging `WAZUH_USER`/`WAZUH_PASS` for a Wazuh JWT |
 | `GET /` | none | Manager info, connection validation, `/ready` probe |
-| `GET /agents` | `agent:read` | Agent listing, status and version; resolving active agents for SCA and risk tools |
+| `GET /agents` | `agent:read` | Agent listing, status and version; resolving active agents for SCA, risk and `check_vulnerability_pipeline` |
 | `GET /groups/{group_id}/configuration` | `group:read` | `get_agent_configuration` |
 | `GET /syscollector/{agent_id}/processes` | `syscollector:read` | `get_agent_processes`, `wazuh_check_process` |
 | `GET /syscollector/{agent_id}/ports` | `syscollector:read` | `get_agent_ports` |
-| `GET /syscollector/{agent_id}/packages` | `syscollector:read` | `get_agent_packages` |
+| `GET /syscollector/{agent_id}/packages` | `syscollector:read` | `get_agent_packages`, `check_vulnerability_pipeline` (agents without findings) |
+| `GET /syscollector/{agent_id}/os` | `syscollector:read` | `check_vulnerability_pipeline`: time of the agent's last inventory scan |
 | `GET /syscheck/{agent_id}` | `syscheck:read` | `wazuh_check_file_quarantine` |
 | `GET /sca/{agent_id}` | `sca:read` | `run_compliance_check`, `perform_risk_assessment`, `generate_security_report`, ISO 27001 dashboard and control detail |
 | `GET /sca/{agent_id}/checks/{policy_id}` | `sca:read` | `get_sca_policy_checks` |
 | `GET /rules` | `rules:read` | `get_wazuh_rules_summary` |
-| `GET /manager/logs` | `manager:read` | `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs` (`limit` up to 500) |
+| `GET /manager/logs` | `manager:read` | `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs` (`limit` up to 500), `check_vulnerability_pipeline` |
+| `GET /manager/configuration` | `manager:read` | `check_vulnerability_pipeline`: the `vulnerability-detection` section (`enabled`, `index-status`) |
 | `GET /manager/stats` | `manager:read` | `get_wazuh_statistics` |
 | `GET /manager/stats/weekly` | `manager:read` | `get_wazuh_weekly_stats` |
 | `GET /manager/stats/analysisd` | `manager:read` | `get_wazuh_log_collector_stats`, ISO 27001 dashboard and control detail (deprecated, see below) |
@@ -179,13 +181,14 @@ On Wazuh 5.x the server calls these instead (`tools/check_wazuh_api.py` checks t
 | `GET /cluster/nodes` | `cluster:read` | `get_wazuh_cluster_nodes` |
 | `GET /cluster/status` | `cluster:status` | As on 4.x |
 | `GET /cluster/local/info` | `cluster:read` | Name of the node for the two endpoints below and for restarts |
-| `GET /cluster/{node_id}/logs` | `cluster:read` | `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs` |
+| `GET /cluster/{node_id}/logs` | `cluster:read` | `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs`, `check_vulnerability_pipeline` |
+| `GET /cluster/{node_id}/status` | `cluster:read` | `check_vulnerability_pipeline`: the vulnerability detector's state and last feed update |
 | `GET /cluster/{node_id}/daemons/stats` | `cluster:read` | `get_wazuh_statistics`, `get_wazuh_remoted_stats`, `get_wazuh_log_collector_stats`, ISO 27001 tools |
 | `PUT /agents/{agent_id}/restart` | `agent:restart` | `wazuh_restart` on an agent |
 | `PUT /cluster/restart` | `cluster:read`, `cluster:restart` | `wazuh_restart` with `target=manager`, limited to this node with `nodes_list` |
 
-`wazuh_client.py` also contains helpers for `GET /decoders`, `/lists`,
-`/manager/configuration` and `/agents/{agent_id}/stats/{component}`; no tool calls them.
+`wazuh_client.py` also contains helpers for `GET /decoders`, `/lists`
+and `/agents/{agent_id}/stats/{component}`; no tool calls them.
 
 ### Deprecated endpoints
 

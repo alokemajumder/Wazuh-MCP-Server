@@ -80,6 +80,7 @@ from wazuh_mcp_server.session_store import (
 from wazuh_mcp_server.toolsets import tool_annotations
 from wazuh_mcp_server.vuln_intel import DISABLED_MESSAGE as VULN_INTEL_DISABLED
 from wazuh_mcp_server.vuln_intel import VulnIntel
+from wazuh_mcp_server.vuln_pipeline import check_pipeline as check_vulnerability_pipeline
 
 # MCP Protocol Version Support
 # This is a "dual-era" server per the 2026-07-28 spec: requests carrying modern
@@ -1445,7 +1446,9 @@ SERVER_INSTRUCTIONS = (
     "(failed Indexer shards, an unreadable section, a cut-off response). Report what is missing, "
     "and treat it as unknown: never as zero, clean, compliant or not isolated. Also read the "
     "sample fields: when alerts_sampled or sampled is below the total, grouping and counts cover "
-    "only that sample. Zero local sightings means not seen in this Wazuh, not known-safe.\n\n"
+    "only that sample. Zero local sightings means not seen in this Wazuh, not known-safe. "
+    "Before reporting that an agent or the fleet has no vulnerabilities, run "
+    "check_vulnerability_pipeline: zero findings from an agent that was never scanned is not clean.\n\n"
     "VULNERABILITY PRIORITY: exploit_intel and get_vulnerability_priorities rank CVEs by "
     "exploitation evidence (CISA KEV, FIRST EPSS), not by asset exposure or business impact. "
     "'act' means listed in KEV; 'unknown' means a feed was unavailable or the CVE has no EPSS "
@@ -1748,7 +1751,8 @@ async def handle_prompts_get(params: Dict[str, Any], session: MCPSession) -> Dic
                         f"2. Use get_vulnerability_priorities to find CVEs known to be exploited (CISA KEV) "
                         f"or likely to be (EPSS); if it reports vulnerability intelligence is off, use "
                         f"get_wazuh_critical_vulnerabilities and say that priority rests on CVSS alone\n"
-                        f"3. Use get_wazuh_vulnerability_summary for statistics\n"
+                        f"3. Use get_wazuh_vulnerability_summary for statistics, and check_vulnerability_pipeline "
+                        f"to confirm the counts can be trusted (scanner enabled, feed loaded, agents inventoried)\n"
                         f"4. Use perform_risk_assessment to evaluate overall risk",
                     },
                 }
@@ -2059,6 +2063,7 @@ READ_SCOPE_TOOLS = frozenset(
         "get_wazuh_critical_vulnerabilities",
         "get_wazuh_vulnerability_summary",
         "get_vulnerability_priorities",
+        "check_vulnerability_pipeline",
         "analyze_security_threat",
         "check_ioc_reputation",
         "search_external_context",
@@ -2549,6 +2554,16 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                 },
                 "required": [],
             },
+        },
+        {
+            "name": "check_vulnerability_pipeline",
+            "description": (
+                "Check whether vulnerability findings can be trusted: is the scanner enabled and writing to the "
+                "Indexer, is its CVE feed loaded, has it logged errors, and which active agents have no findings "
+                "because they have no package inventory. Run it before reporting zero or few vulnerabilities; "
+                "its verdict says whether 'no findings' means clean or not scanned"
+            ),
+            "inputSchema": {"type": "object", "properties": {}, "required": []},
         },
         # Security Analysis Tools (7 tools)
         {
@@ -3546,6 +3561,11 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             result = await _vulnerability_priorities(wazuh_client, agent_id, limit)
             _success = True
             return _tool_result(f"Vulnerability Priorities:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "check_vulnerability_pipeline":
+            result = await check_vulnerability_pipeline(wazuh_client)
+            _success = True
+            return _tool_result(f"Vulnerability Pipeline:\n{json.dumps(result, indent=2, default=str)}")
 
         # Security Analysis Tools
         elif tool_name == "analyze_security_threat":

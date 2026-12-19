@@ -38,17 +38,19 @@ MIN_VERSION = (4, 8, 0)
 ENDPOINTS = {
     ("post", "/security/user/authenticate"): ((), ()),
     ("get", "/"): ((), ()),
-    ("get", "/agents"): (("agents_list", "limit", "select", "status"), ("agent:read",)),
+    ("get", "/agents"): (("agents_list", "limit", "offset", "select", "status"), ("agent:read",)),
     ("get", "/groups/{group_id}/configuration"): ((), ("group:read",)),
     ("get", "/syscollector/{agent_id}/processes"): (("limit", "q"), ("syscollector:read",)),
     ("get", "/syscollector/{agent_id}/ports"): (("limit",), ("syscollector:read",)),
     ("get", "/syscollector/{agent_id}/packages"): (("architecture", "limit", "name"), ("syscollector:read",)),
+    ("get", "/syscollector/{agent_id}/os"): ((), ("syscollector:read",)),
     ("get", "/syscheck/{agent_id}"): (("q",), ("syscheck:read",)),
     ("get", "/sca/{agent_id}"): ((), ("sca:read",)),
     ("get", "/sca/{agent_id}/checks/{policy_id}"): ((), ("sca:read",)),
     ("get", "/rules"): (("limit", "offset", "select"), ("rules:read",)),
     ("get", "/manager/info"): ((), ("manager:read",)),
-    ("get", "/manager/logs"): (("level", "limit", "search"), ("manager:read",)),
+    ("get", "/manager/logs"): (("level", "limit", "search", "sort"), ("manager:read",)),
+    ("get", "/manager/configuration"): (("section",), ("manager:read",)),
     ("get", "/manager/stats"): ((), ("manager:read",)),
     ("get", "/manager/stats/weekly"): ((), ("manager:read",)),
     ("get", "/manager/stats/analysisd"): ((), ("manager:read",)),
@@ -65,13 +67,14 @@ ENDPOINTS = {
 ENDPOINTS_V5 = {
     ("post", "/security/user/authenticate"): ((), ()),
     ("get", "/"): ((), ()),
-    ("get", "/agents"): (("agents_list", "limit", "select", "status"), ("agent:read",)),
+    ("get", "/agents"): (("agents_list", "limit", "offset", "select", "status"), ("agent:read",)),
     ("get", "/groups/{group_id}/configuration"): ((), ("group:read",)),
     ("get", "/cluster/healthcheck"): ((), ("cluster:read",)),
     ("get", "/cluster/nodes"): ((), ("cluster:read",)),
     ("get", "/cluster/status"): ((), ("cluster:status",)),
     ("get", "/cluster/local/info"): ((), ("cluster:read",)),
-    ("get", "/cluster/{node_id}/logs"): (("level", "limit", "search"), ("cluster:read",)),
+    ("get", "/cluster/{node_id}/logs"): (("level", "limit", "search", "sort"), ("cluster:read",)),
+    ("get", "/cluster/{node_id}/status"): ((), ("cluster:read",)),
     ("get", "/cluster/{node_id}/daemons/stats"): ((), ("cluster:read",)),
     ("put", "/agents/{agent_id}/restart"): ((), ("agent:restart",)),
     ("put", "/cluster/restart"): (("nodes_list",), ("cluster:read", "cluster:restart")),
@@ -80,7 +83,7 @@ ENDPOINTS_V5 = {
 # GET /agents?select= fields the server sends on 4.x. On 5.x it leaves out V4_ONLY_AGENT_FIELDS,
 # which Wazuh 5.0 dropped (wazuh_client.V4_ONLY_AGENT_FIELDS). A test checks this covers wazuh_client.py.
 AGENT_SELECT = {
-    "id", "name", "status", "ip", "os.name", "os.version", "version", "lastKeepAlive", "dateAdd", "group",
+    "id", "name", "status", "ip", "os.name", "os.platform", "os.version", "version", "lastKeepAlive", "dateAdd", "group",
     "node_name", "configSum", "mergedSum",
 }  # fmt: skip
 V4_ONLY_AGENT_FIELDS = {"node_name", "configSum", "mergedSum"}

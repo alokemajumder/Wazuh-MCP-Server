@@ -11,6 +11,7 @@ os.environ.setdefault("AUTH_MODE", "none")
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
+from wazuh_mcp_server import vuln_pipeline as vuln_pipeline_module  # noqa: E402
 from wazuh_mcp_server.api import wazuh_client as client_module  # noqa: E402
 from wazuh_mcp_server.api.wazuh_client import WazuhClient  # noqa: E402
 from wazuh_mcp_server.config import WazuhConfig  # noqa: E402
@@ -111,12 +112,19 @@ async def test_vulnerability_without_under_evaluation():
     assert item["under_evaluation"] is None and item["cvss_score"] is None
 
 
+def _client_sources() -> str:
+    """Source of every module that calls the Manager API through WazuhClient._request."""
+    return "\n".join(
+        Path(module.__file__).read_text(encoding="utf-8") for module in (client_module, vuln_pipeline_module)
+    )
+
+
 class TestApiCheckTool:
     # Helpers no tool calls
-    UNUSED = {"/decoders", "/lists", "/manager/configuration", "/agents/{}/stats/{}"}
+    UNUSED = {"/decoders", "/lists", "/agents/{}/stats/{}"}
 
     def test_covers_every_endpoint_of_the_client(self):
-        source = Path(client_module.__file__).read_text(encoding="utf-8")
+        source = _client_sources()
         calls = re.findall(r'_request\(\s*"(GET|PUT|POST|DELETE)",\s*f?"(/[^"]*)"', source)
         calls += [("GET", path) for path in re.findall(r'_get_cached\(cache_key, "(/[^"]*)"', source)]
         assert len(calls) > 30
@@ -137,8 +145,9 @@ class TestApiCheckTool:
         assert check_wazuh_api.documented_maximum("5")
 
     def test_covers_every_agent_field_the_client_selects(self):
-        source = Path(client_module.__file__).read_text(encoding="utf-8")
+        source = _client_sources()
         selects = re.findall(r'"select": (?:await self\._agent_select\(\s*)?"([^"]+)"', source)
+        selects += re.findall(r'_agent_select\("([^"]+)"\)', source)
         selected = {f for s in selects if s != "level,groups" for f in s.split(",")}  # level,groups: GET /rules
         assert selected == check_wazuh_api.AGENT_SELECT
         assert check_wazuh_api.V4_ONLY_AGENT_FIELDS == client_module.V4_ONLY_AGENT_FIELDS

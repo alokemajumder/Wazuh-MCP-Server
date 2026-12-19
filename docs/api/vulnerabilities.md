@@ -1,6 +1,6 @@
 # Vulnerabilities
 
-Tools in the `vulnerabilities` toolset. All four read vulnerability state on the Wazuh Indexer: `wazuh-states-vulnerabilities-*` on Wazuh 4.x, the `wazuh-states-vulnerabilities` alias on 5.x (agent fields under `wazuh.agent`, returned as `agent` as on 4.x). The Manager API's `/vulnerability` endpoint was removed in Wazuh 4.8.0, so these tools require Wazuh 4.8.0 – 4.14.11 or 5.0.0 with the vulnerability detection module enabled, and `WAZUH_INDEXER_HOST` configured. Without the Indexer they return an `isError` result.
+Tools in the `vulnerabilities` toolset. The first four read vulnerability state on the Wazuh Indexer: `wazuh-states-vulnerabilities-*` on Wazuh 4.x, the `wazuh-states-vulnerabilities` alias on 5.x (agent fields under `wazuh.agent`, returned as `agent` as on 4.x). The Manager API's `/vulnerability` endpoint was removed in Wazuh 4.8.0, so these tools require Wazuh 4.8.0 – 4.14.11 or 5.0.0 with the vulnerability detection module enabled, and `WAZUH_INDEXER_HOST` configured. Without the Indexer they return an `isError` result.
 
 | Tool | Purpose |
 |------|---------|
@@ -8,6 +8,8 @@ Tools in the `vulnerabilities` toolset. All four read vulnerability state on the
 | [`get_wazuh_critical_vulnerabilities`](#get_wazuh_critical_vulnerabilities) | Critical-severity records only |
 | [`get_wazuh_vulnerability_summary`](#get_wazuh_vulnerability_summary) | Counts by severity (aggregation) |
 | [`get_vulnerability_priorities`](#get_vulnerability_priorities) | Every open CVE ranked by exploitation evidence (CISA KEV, FIRST EPSS) |
+
+| [`check_vulnerability_pipeline`](#check_vulnerability_pipeline) | Whether the findings can be trusted: scanner, feed, logs, index, agent coverage |
 
 Conventions shared by all tools are described in the [tool reference overview](README.md).
 
@@ -286,6 +288,71 @@ Vulnerability Priorities:
       "epss_threshold": 0.1
     },
     "note": "Priority comes from exploitation evidence only (CISA KEV, FIRST EPSS), not from asset exposure or business impact. 'unknown' means a feed was unavailable or the CVE has no EPSS score; it is not low risk."
+  }
+}
+```
+
+---
+
+## check_vulnerability_pipeline
+
+Checks each stage vulnerability findings pass through, so that "no findings" can be told apart from "not scanned". Run it before reporting that an agent or the fleet has no vulnerabilities.
+
+- **Scope:** `wazuh:read`
+- **Data source:** Manager API and Indexer, read-only
+- **Parameters:** none
+
+### Checks
+
+| Check | Wazuh 4.x | Wazuh 5.x |
+|-------|-----------|-----------|
+| `indexer` | `WAZUH_INDEXER_HOST` is set | same |
+| `module` | `GET /manager/configuration?section=vulnerability-detection`: the section exists and `enabled` is `yes`. `offline-url` is reported | `GET /cluster/{node_id}/status`: `wazuh-manager-modulesd` is running and its `vulnerability-detector` is enabled, available and `ready` |
+| `indexing` | `index-status` is `yes`. With `no` the scanner runs but writes nothing to the Indexer | (not applicable) |
+| `feed` | (no API reports it) | `last_successful_update` of the CVE feed: never loaded is a failure, older than 24 hours a warning |
+| `logs` | Errors and warnings of the last 24 hours whose tag contains `vulnerability`, `indexer-connector`, `content-updater` or `content-manager`, from the newest 500 entries per level | same, from `GET /cluster/{node_id}/logs` |
+| `index` | `wazuh-states-vulnerabilities-*` exists and holds findings | `wazuh-states-vulnerabilities` |
+| `coverage` | Active agents without findings; for up to 50 of them, the package count and last inventory scan from `GET /syscollector/{agent_id}/packages` and `/os` | Active agents without findings, against `wazuh-states-inventory-packages`; agents older than 5.0, which send no inventory to a 5.x Manager |
+
+Each check is `ok`, `warning`, `fail` or `unknown` (it could not be run, for example for lack of permission). The `verdict` is `broken` if any check failed, `degraded` if any warned, `unknown` if any could not run, and `healthy` only when every check passed.
+
+### Notes
+
+- An agent without findings that has a package inventory is reported as such: nothing vulnerable was found, or its OS is not one Wazuh evaluates. An agent without a package inventory cannot have been scanned, so its zero findings mean not scanned.
+- On Wazuh 4.x the master node's `vulnerability-detection` configuration applies to the whole cluster. On 5.x the status is read from the node the API runs on (the master); the master's `enabled` value applies to every node.
+- On 5.x a fresh installation has an empty vulnerability index until the CVE feed has been loaded from the Indexer, which can take 20 minutes or more; the `module` check shows a status other than `ready` meanwhile.
+- Up to 10,000 active agents are read, and on 4.x up to 50 agents without findings are probed; anything beyond is reported in a completeness notice. `coverage.agents` lists at most 100 agents.
+- Permissions: `agent:read`, `manager:read` and `syscollector:read` on 4.x; `agent:read` and `cluster:read` on 5.x; read access to the vulnerability index, and on 5.x to `wazuh-states-inventory-packages`.
+
+### Example
+
+Result (Wazuh 4.x, shortened):
+
+```text
+Vulnerability Pipeline:
+{
+  "data": {
+    "verdict": "degraded",
+    "wazuh_major_version": 4,
+    "total_findings": 1873,
+    "interpretation": "Do not read zero or few findings as 'not vulnerable': the checks marked fail, warning or unknown mean some hosts may not be scanned or indexed.",
+    "checks": [
+      {"check": "module", "status": "ok", "detail": "Vulnerability detection is enabled on the master node.", "configuration": {"enabled": "yes", "index-status": "yes", "feed-update-interval": "60m"}},
+      {"check": "indexing", "status": "ok", "detail": "Findings are written to the Indexer (index-status: yes)."},
+      {"check": "logs", "status": "ok", "detail": "No errors or warnings from the vulnerability scanner in the last 24 hours."},
+      {"check": "index", "status": "ok", "detail": "1,873 open findings on 11 agent(s); the newest was detected 2026-12-19T08:02:41.000Z."},
+      {"check": "coverage", "status": "warning", "detail": "2 of 14 active agent(s) cannot be scanned: they have no package inventory. Their zero findings mean not scanned, not clean."}
+    ],
+    "coverage": {
+      "active_agents": 14,
+      "agents_with_findings": 11,
+      "agents_without_findings": 3,
+      "agents_without_inventory": 2,
+      "agents": [
+        {"id": "012", "name": "fw-edge-01", "version": "Wazuh v4.14.11", "os": "FreeBSD", "reason": "no package inventory: syscollector is disabled or has not reported, so the scanner has nothing to evaluate"},
+        {"id": "013", "name": "app-07", "version": "Wazuh v4.14.11", "os": "Ubuntu", "packages": 812, "inventory_scanned_at": "2026-12-19T06:40:12+00:00", "reason": "has a package inventory but no findings: nothing vulnerable was found, or the OS is not one Wazuh evaluates"}
+      ]
+    }
   }
 }
 ```

@@ -80,6 +80,7 @@ class TestToolsetMapping:
             "get_wazuh_vulnerabilities",
             "get_wazuh_critical_vulnerabilities",
             "get_vulnerability_priorities",
+            "check_vulnerability_pipeline",
         }
 
 

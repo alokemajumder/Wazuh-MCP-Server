@@ -825,6 +825,61 @@ class WazuhIndexerClient:
                 break
         return {"total_findings": total_findings or 0, "groups": groups, "truncated": truncated}
 
+    async def _agent_counts(
+        self, index: str, agent_field: str, extra_aggs: Optional[Dict[str, Any]] = None, size: int = 10000
+    ) -> Dict[str, Any]:
+        """Documents per agent in `index`, with whether the index exists at all.
+
+        A missing index is an answer here, not an error: on 5.x the alias answers 404, on 4.x a
+        wildcard matching nothing answers with zero shards. Both are reported as index_found False.
+        """
+        await self._ensure_initialized()
+        body: Dict[str, Any] = {
+            "size": 0,
+            "track_total_hits": True,
+            "aggs": {"agents": {"terms": {"field": agent_field, "size": size}}, **(extra_aggs or {})},
+        }
+        url = f"{self.base_url}/{self._qualified(index)}/_search"
+        response = await self.client.post(
+            url,
+            params={"ignore_unavailable": "true", "allow_no_indices": "true"},
+            json=body,
+            headers={"Content-Type": "application/json"},
+        )
+        if response.status_code == 404:
+            return {"index_found": False, "total": 0, "agents": {}, "agents_truncated": False, "aggregations": {}}
+        if response.status_code >= 400:
+            raise ValueError(f"Indexer query on {index} failed: HTTP {response.status_code}")
+        data = self._note_partial(index, response.json())
+        aggs = data.get("aggregations") or {}
+        agents = aggs.get("agents") or {}
+        return {
+            "index_found": ((data.get("_shards") or {}).get("total") or 0) > 0,
+            "total": self._total_hits(data.get("hits", {})),
+            "agents": {str(b.get("key")): b.get("doc_count", 0) for b in agents.get("buckets", [])},
+            "agents_truncated": (agents.get("sum_other_doc_count") or 0) > 0,
+            "aggregations": aggs,
+        }
+
+    async def vulnerability_findings_by_agent(self) -> Dict[str, Any]:
+        """Open findings per agent in the vulnerability state index, and the newest detection time."""
+        v5 = await self._is_v5()
+        index = wcs.VULNERABILITY_INDEX if v5 else VULNERABILITY_INDEX
+        result = await self._agent_counts(
+            index,
+            wcs.AGENT_ID if v5 else "agent.id",
+            {"newest": {"max": {"field": "vulnerability.detected_at"}}},
+        )
+        newest = (result.pop("aggregations").get("newest") or {}).get("value_as_string")
+        return {**result, "index": index, "newest_detection": newest}
+
+    async def package_inventory_by_agent(self) -> Dict[str, Any]:
+        """Package inventory documents per agent (5.x, wazuh-states-inventory-packages)."""
+        index = wcs.INVENTORY_INDEX["packages"]
+        result = await self._agent_counts(index, wcs.AGENT_ID)
+        result.pop("aggregations", None)
+        return {**result, "index": index}
+
     async def get_vulnerabilities(
         self,
         agent_id: Optional[str] = None,

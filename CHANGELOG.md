@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `get_wazuh_vulnerabilities` and `get_wazuh_critical_vulnerabilities` add `exploit_intel` (KEV entry, EPSS score and percentile, priority `act` / `attend` / `track` / `unknown`) to each record and `group_by: "cve"` group.
   - New tool `get_vulnerability_priorities` ranks every open CVE in the Indexer, not a top-N sample, by KEV listing and EPSS, with affected agents and packages.
   - A feed that cannot be downloaded leaves priorities `unknown`, never lower, and adds a completeness notice.
+- New tool `check_vulnerability_pipeline` tells "no vulnerabilities" from "not scanned". It checks, read-only, that the scanner is enabled and writing to the Indexer (4.x `index-status`), that its CVE feed is loaded (5.x node status), recent scanner errors in the Manager log, that the vulnerability index exists, and which active agents have no findings because they have no package inventory (including 4.x agents on a 5.x Manager). It returns a `healthy` / `degraded` / `broken` / `unknown` verdict. See [check_vulnerability_pipeline](docs/api/vulnerabilities.md#check_vulnerability_pipeline).
 - `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
 - `get_iso27001_alerts` returns `total_alerts_matching`.
 

@@ -171,6 +171,7 @@ On Wazuh 5.x:
 | `wazuh_disable_user` refuses `root` | All | The agent's script refuses `root` |
 | Cluster tools fail with HTTP 400 on a standalone Manager | All | The API user cannot read `/cluster/status`. Grant `cluster:status` (and `manager:read` to show the Manager's version) |
 | Findings of disconnected agents look stale | 4.14.10 and later | A full vulnerability re-scan covers only connected agents and those the Manager's start disconnected |
+| Vulnerability tools return nothing, or nothing for some agents | All | Run `check_vulnerability_pipeline`. It names the stage that is not working: module disabled, `index-status: no` (4.x), CVE feed not loaded (5.x), scanner errors in the Manager log, a missing index, or agents with no package inventory (syscollector off, or a 4.x agent on a 5.x Manager) |
 
 ## Tool refusals
 
