@@ -15,7 +15,7 @@ Supported Wazuh versions: 4.8.0 – 4.14.11 and 5.0.0. Where a tool behaves diff
 | [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 4 |
 | [Security analysis](security-analysis.md) | `analysis`, `web_search` | 6 |
 | [Compliance and reporting](compliance-reporting.md) | `compliance` | 6 |
-| [System monitoring](system-monitoring.md) | `system` | 8 (+ `list_wazuh_clusters`) |
+| [System monitoring](system-monitoring.md) | `system` | 9 (+ `list_wazuh_clusters`) |
 | [Manager logs](log-management.md) | `system` | 2 |
 | [Active response](active-response.md) | `response` | 19 |
 | [Prompts and analysis rules](prompts.md) | (prompts) | 10 prompts, 1 guide resource |
@@ -63,6 +63,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_wazuh_remoted_stats` | read | Manager API | [system-monitoring](system-monitoring.md#get_wazuh_remoted_stats) |
 | `get_wazuh_log_collector_stats` | read | Manager API | [system-monitoring](system-monitoring.md#get_wazuh_log_collector_stats) |
 | `validate_wazuh_connection` | read | Manager API | [system-monitoring](system-monitoring.md#validate_wazuh_connection) |
+| `check_index_schema` | read | Indexer (`_field_caps`) | [system-monitoring](system-monitoring.md#check_index_schema) |
 | `list_wazuh_clusters` | read | Server configuration | [system-monitoring](system-monitoring.md#list_wazuh_clusters) |
 | `search_wazuh_manager_logs` | read | Manager API | [log-management](log-management.md#search_wazuh_manager_logs) |
 | `get_wazuh_manager_error_logs` | read | Manager API | [log-management](log-management.md#get_wazuh_manager_error_logs) |
@@ -182,6 +183,7 @@ Note: The /vulnerability API was removed in Wazuh 4.8.0. Vulnerability data must
   It is added when:
   - the Indexer answers with failed shards or a timed-out search (HTTP 200 with partial hits and aggregations);
   - a Manager API read returns `failed_items`, for example an unreachable cluster node;
+  - a search came back empty and a field it filters or aggregates on is not mapped in some or all of the matching indices, or no index matches the pattern at all (checked with `_field_caps`, cached for 10 minutes, only for empty results);
   - a composite tool (`perform_risk_assessment`, `generate_security_report`, `run_compliance_check`, the ISO 27001 tools, `get_agent_configuration`, `wazuh_check_agent_isolation`, `wazuh_check_user_status`) could not read one of its sources;
   - the response was cut to fit `MAX_TOOL_RESPONSE_CHARS`.
 

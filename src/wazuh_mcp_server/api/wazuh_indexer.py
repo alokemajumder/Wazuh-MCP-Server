@@ -14,7 +14,8 @@ import asyncio
 import json
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
+import time
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple, Union
 
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
@@ -27,6 +28,64 @@ logger = logging.getLogger(__name__)
 
 # Index patterns for Wazuh 4.x
 ALERTS_INDEX = "wazuh-alerts-*"
+
+# Mapped fields of an index pattern change only when Wazuh is upgraded or a template is edited
+FIELD_CAPS_TTL_SECONDS = 600
+# Query clauses whose keys are field names ({"term": {"agent.id": "001"}}). Aggregations use the
+# same names with a "field" member instead ({"terms": {"field": "agent.id"}}).
+_FIELD_CLAUSES = frozenset(
+    {"term", "terms", "range", "prefix", "wildcard", "regexp", "fuzzy", "match", "match_phrase", "match_phrase_prefix"}
+)
+_CLAUSE_OPTIONS = frozenset({"boost", "_name", "case_insensitive", "minimum_should_match"})
+
+
+def query_fields(body: Any) -> Set[str]:
+    """Document fields a search body filters or aggregates on (not _meta fields or patterns)."""
+    found: Set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            if key in _FIELD_CLAUSES and isinstance(value, dict):
+                if isinstance(value.get("field"), str):
+                    found.add(value["field"])  # an aggregation
+                else:
+                    found.update(k for k in value if k not in _CLAUSE_OPTIONS)
+                walk(value)
+            elif key == "field" and isinstance(value, str):
+                found.add(value)
+            elif key in ("simple_query_string", "query_string", "multi_match") and isinstance(value, dict):
+                found.update(f for f in value.get("fields") or [] if isinstance(f, str))
+            else:
+                walk(value)
+
+    walk(body)
+    return {f for f in found if f and not f.startswith("_") and "*" not in f and "^" not in f}
+
+
+def _result_is_empty(data: Any) -> bool:
+    """True when a search matched nothing, or one of its top-level aggregations came back empty."""
+    if not isinstance(data, dict):
+        return False
+    total = (data.get("hits") or {}).get("total")
+    total = total.get("value") if isinstance(total, dict) else total
+    if total == 0:
+        return True
+    for agg in (data.get("aggregations") or {}).values():
+        if not isinstance(agg, dict):
+            continue
+        if "buckets" in agg and not agg["buckets"]:
+            return True
+        if "buckets" not in agg and "value" in agg and agg["value"] in (0, None):
+            return True
+    return False
+
+
 VULNERABILITY_INDEX = "wazuh-states-vulnerabilities-*"
 
 
@@ -89,6 +148,8 @@ class WazuhIndexerClient:
         self.api_major_version: Optional[int] = None
         self._version_resolver: Optional[Callable[[], Awaitable[Optional[int]]]] = None
         self._layout_major: Optional[int] = None  # from the indices, while the Manager can't say
+        # index pattern -> (fetched at, indices, {field: capabilities}) from _field_caps
+        self._field_caps_cache: Dict[str, Tuple[float, List[str], Dict[str, Any]]] = {}
 
     def set_version_resolver(self, resolver: Callable[[], Awaitable[Optional[int]]]) -> None:
         """Install the coroutine that returns the Wazuh major version before each query."""
@@ -189,6 +250,81 @@ class WazuhIndexerClient:
                 f"Indexer {index}", "the search timed out; results cover only what was collected in time"
             )
         return data
+
+    async def field_caps(self, index: str, fields: Set[str]) -> Optional[Tuple[List[str], Dict[str, Any]]]:
+        """The indices matching `index` and the capabilities of `fields` in them, cached.
+
+        Returns None when the Indexer does not answer the request (old version, no permission).
+        A field missing from every index has no entry or only an "unmapped" one.
+        """
+        now = time.monotonic()
+        cached = self._field_caps_cache.get(index)
+        if cached and now - cached[0] < FIELD_CAPS_TTL_SECONDS and fields <= set(cached[2]):
+            return cached[1], cached[2]
+        wanted = set(fields) | (set(cached[2]) if cached and now - cached[0] < FIELD_CAPS_TTL_SECONDS else set())
+        await self._ensure_initialized()
+        response = await self.client.get(
+            f"{self.base_url}/{self._qualified(index)}/_field_caps",
+            params={
+                "fields": ",".join(sorted(wanted)),
+                "include_unmapped": "true",
+                "ignore_unavailable": "true",
+                "allow_no_indices": "true",
+            },
+        )
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("indices"), list):
+            return None
+        caps = data.get("fields") or {}
+        # Fields the Indexer did not list at all are unmapped everywhere; remember them as such
+        caps = {f: caps.get(f) or {} for f in wanted}
+        self._field_caps_cache[index] = (now, list(data["indices"]), caps)
+        return list(data["indices"]), caps
+
+    @staticmethod
+    def unmapped_problems(fields: Set[str], indices: List[str], caps: Dict[str, Any]) -> List[str]:
+        """Plain-language problems for fields missing from all or some of `indices`."""
+        problems = []
+        for name in sorted(fields):
+            types = caps.get(name) or {}
+            mapped = {t: c for t, c in types.items() if t != "unmapped"}
+            if not mapped:
+                problems.append(
+                    f"field {name} is not mapped in any of the {len(indices)} matching indices, so a filter or "
+                    "aggregation on it matches nothing"
+                )
+            elif "unmapped" in types:
+                missing = len((types["unmapped"] or {}).get("indices") or [])
+                if missing:
+                    problems.append(
+                        f"field {name} is missing from {missing} of the {len(indices)} matching indices, which "
+                        "cannot match a filter on it"
+                    )
+        return problems
+
+    async def _note_unmapped(self, index: str, body: Dict[str, Any], data: Any) -> None:
+        """When a search came back empty, say so if that is because a field it uses is not mapped.
+
+        OpenSearch answers a term query or an aggregation on a field the index does not have with
+        zero hits or no buckets, not an error, which reads as "nothing found". Never raises.
+        """
+        try:
+            if not _result_is_empty(data):
+                return
+            fields = query_fields(body)
+            answer = await self.field_caps(index, fields)
+            if answer is None:
+                return
+            indices, caps = answer
+            if not indices:
+                completeness.record(f"Indexer {index}", "no index matches this pattern, so there was nothing to search")
+                return
+            for problem in self.unmapped_problems(fields, indices, caps):
+                completeness.record(f"Indexer {index}", problem)
+        except Exception as e:  # a diagnostic must not fail the search it explains
+            logger.debug(f"Field mapping check on {index} skipped: {e}")
 
     @staticmethod
     def _total_hits(hits: Dict[str, Any], default: int = 0) -> int:
@@ -311,6 +447,7 @@ class WazuhIndexerClient:
                 data = response.json()
             except (json.JSONDecodeError, ValueError):
                 raise ValueError(f"Invalid JSON response from Wazuh Indexer: {index}")
+            await self._note_unmapped(index, body, data)
             return self._note_partial(index, data)
 
         except httpx.HTTPStatusError as e:
@@ -347,6 +484,7 @@ class WazuhIndexerClient:
                 data = response.json()
             except (json.JSONDecodeError, ValueError):
                 raise ValueError(f"Invalid JSON response from Wazuh Indexer: {index}")
+            await self._note_unmapped(index, body, data)
             return self._note_partial(index, data)
         except httpx.HTTPStatusError as e:
             logger.error(f"Indexer aggregation failed: {e.response.status_code} - {e.response.text}")
@@ -1013,7 +1151,9 @@ class WazuhIndexerClient:
         try:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
             response.raise_for_status()
-            return self._note_partial(index, response.json())
+            data = response.json()
+            await self._note_unmapped(index, body, data)
+            return self._note_partial(index, data)
         except httpx.HTTPStatusError as e:
             logger.error(f"Vulnerability summary query failed: {e.response.status_code}")
             if e.response.status_code >= 500:

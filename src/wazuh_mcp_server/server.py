@@ -35,6 +35,7 @@ from wazuh_mcp_server.api.wazuh_indexer import IndexerNotConfiguredError
 from wazuh_mcp_server.auth import create_access_token
 from wazuh_mcp_server.config import WazuhConfig, get_config, validate_positive_int
 from wazuh_mcp_server.gcf_format import render_result
+from wazuh_mcp_server.index_schema import check_index_schema
 from wazuh_mcp_server.monitoring import ACTIVE_CONNECTIONS, setup_monitoring_middleware
 from wazuh_mcp_server.resilience import GracefulShutdown
 from wazuh_mcp_server.security import (
@@ -2086,6 +2087,7 @@ READ_SCOPE_TOOLS = frozenset(
         "get_wazuh_remoted_stats",
         "get_wazuh_weekly_stats",
         "validate_wazuh_connection",
+        "check_index_schema",
         "wazuh_check_blocked_ip",
         "wazuh_check_agent_isolation",
         "wazuh_check_process",
@@ -2784,7 +2786,7 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                 "required": [],
             },
         },
-        # System Monitoring Tools (10 tools)
+        # System Monitoring Tools (11 tools)
         {
             "name": "get_wazuh_statistics",
             "description": "Get comprehensive Wazuh statistics and metrics",
@@ -2844,6 +2846,16 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
         {
             "name": "validate_wazuh_connection",
             "description": "Validate connection to Wazuh server and return status",
+            "inputSchema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "check_index_schema",
+            "description": (
+                "Check that the Wazuh Indexer maps the fields the alert, vulnerability, inventory, SCA and FIM "
+                "tools filter and aggregate on. A field that is missing, mapped in only some indices, or mapped "
+                "with conflicting types makes those tools return nothing or too little without an error. "
+                "Requires WAZUH_INDEXER_HOST"
+            ),
             "inputSchema": {"type": "object", "properties": {}, "required": []},
         },
         # Active Response / Action Tools (9 tools)
@@ -3714,6 +3726,14 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             result = await wazuh_client.validate_connection()
             _success = True
             return _tool_result(f"Connection Validation:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "check_index_schema":
+            indexer = getattr(wazuh_client, "_indexer_client", None)
+            if indexer is None:
+                raise IndexerNotConfiguredError()
+            result = await check_index_schema(indexer, await wazuh_client.is_v5())
+            _success = True
+            return _tool_result(f"Index Schema:\n{json.dumps(result, indent=2, default=str)}")
 
         # Active Response / Action Tools
         elif tool_name == "wazuh_block_ip":

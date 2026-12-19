@@ -77,6 +77,7 @@ TOOLSETS: Dict[str, FrozenSet[str]] = {
             "get_wazuh_remoted_stats",
             "get_wazuh_weekly_stats",
             "validate_wazuh_connection",
+            "check_index_schema",
             "list_wazuh_clusters",
         }
     ),

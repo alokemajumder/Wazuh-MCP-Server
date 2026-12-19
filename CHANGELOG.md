@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New tool `get_vulnerability_priorities` ranks every open CVE in the Indexer, not a top-N sample, by KEV listing and EPSS, with affected agents and packages.
   - A feed that cannot be downloaded leaves priorities `unknown`, never lower, and adds a completeness notice.
 - New tool `check_vulnerability_pipeline` tells "no vulnerabilities" from "not scanned". It checks, read-only, that the scanner is enabled and writing to the Indexer (4.x `index-status`), that its CVE feed is loaded (5.x node status), recent scanner errors in the Manager log, that the vulnerability index exists, and which active agents have no findings because they have no package inventory (including 4.x agents on a 5.x Manager). It returns a `healthy` / `degraded` / `broken` / `unknown` verdict. See [check_vulnerability_pipeline](docs/api/vulnerabilities.md#check_vulnerability_pipeline).
+- **Unmapped-field notice.** When an Indexer search comes back empty, the server checks the fields it filtered or aggregated on with `_field_caps` (cached for 10 minutes) and adds a completeness notice if a field is not mapped in all or some of the matching indices, or if no index matches the pattern. OpenSearch answers those cases with zero hits, not an error.
+- New tool `check_index_schema` (`system` toolset) checks every field the alert, vulnerability, inventory, SCA and FIM tools rely on and reports `missing`, `partial`, `conflict` and `not_aggregatable` fields per index family.
 - `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
 - `get_iso27001_alerts` returns `total_alerts_matching`.
 

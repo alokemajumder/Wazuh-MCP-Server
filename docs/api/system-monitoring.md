@@ -1,6 +1,6 @@
 # System Monitoring
 
-Tools in the `system` toolset that report on the Wazuh Manager, its cluster and its ruleset. All of them read from the Wazuh Manager API and take no parameters (apart from `cluster_id` in multi-cluster mode).
+Tools in the `system` toolset that report on the Wazuh Manager, its cluster, its ruleset and the Indexer mappings. They take no parameters (apart from `cluster_id` in multi-cluster mode). All but `check_index_schema` read from the Wazuh Manager API.
 
 On Wazuh 5.x, which removed `/manager/*` and `/rules`: `get_wazuh_statistics`, `get_wazuh_remoted_stats` and `get_wazuh_log_collector_stats` return the daemon statistics of the node the server is connected to (`GET /cluster/{node_id}/daemons/stats`); `get_wazuh_rules_summary` counts the rules in the Indexer's `wazuh-threatintel-rules` index by severity and tag; `get_wazuh_weekly_stats` returns an error, as 5.0 has no weekly statistics. The cluster tools and `validate_wazuh_connection` work as on 4.x. The two manager-log tools in the same toolset are documented in [Manager logs](log-management.md).
 
@@ -14,6 +14,7 @@ On Wazuh 5.x, which removed `/manager/*` and `/rules`: `get_wazuh_statistics`, `
 | [`get_wazuh_remoted_stats`](#get_wazuh_remoted_stats) | Agent communication daemon statistics | `GET /manager/stats/remoted` |
 | [`get_wazuh_log_collector_stats`](#get_wazuh_log_collector_stats) | Analysis daemon statistics | `GET /manager/stats/analysisd` |
 | [`validate_wazuh_connection`](#validate_wazuh_connection) | Manager API reachability and version | `GET /` |
+| [`check_index_schema`](#check_index_schema) | Indexer fields the tools filter and aggregate on | Indexer `GET <pattern>/_field_caps` |
 | [`list_wazuh_clusters`](#list_wazuh_clusters) | Configured clusters (multi-cluster mode only) | none |
 
 Except where noted, the Manager API response is returned unchanged under a label line. Conventions shared by all tools are described in the [tool reference overview](README.md).
@@ -332,6 +333,69 @@ Connection Validation:
       "timestamp": "2026-09-24T09:42:30Z"
     },
     "error": 0
+  }
+}
+```
+
+---
+
+## check_index_schema
+
+Checks that the Wazuh Indexer maps the fields the tools rely on. OpenSearch answers a filter or aggregation on a field an index does not map with zero hits or no buckets, not an error, so a renamed template, a custom index pattern, a partial upgrade or a mapping conflict makes tools report "nothing found" for data that exists.
+
+- **Scope:** `wazuh:read`
+- **Data source:** Indexer, `GET <pattern>/_field_caps?include_unmapped=true` for each index family. The Indexer account needs `indices:data/read/field_caps`, which the `read` action group includes.
+- **Parameters:** none. Without `WAZUH_INDEXER_HOST` it returns an `isError` result.
+
+### Families checked
+
+| Wazuh | Family | Index pattern |
+|-------|--------|---------------|
+| 4.x | alerts | `wazuh-alerts-*` |
+| 4.x | vulnerabilities | `wazuh-states-vulnerabilities-*` |
+| 5.x | findings | `wazuh-findings-v5*` |
+| 5.x | vulnerabilities, inventory packages / processes / ports, SCA, FIM files | the `wazuh-states-*` aliases |
+| 5.x | active responses (optional) | `wazuh-active-responses*` |
+
+For each family it checks the fields the tools filter or aggregate on, for example `agent.id`, `rule.id`, `rule.level`, `rule.groups`, `data.srcip` and `timestamp` for 4.x alerts.
+
+### Field status
+
+| Status | Meaning |
+|--------|---------|
+| `missing` | Not mapped in any matching index: filters on it match nothing |
+| `partial` | Missing from some of the matching indices, which cannot match it (common after an upgrade that added the field) |
+| `conflict` | Mapped with different types in different indices, which queries treat differently |
+| `not_aggregatable` | Mapped as a text field where the tools aggregate on it |
+
+Only fields with a problem are listed; `fields_ok` counts the others. A family with no matching index is `missing` (or `absent` for the active-response index, which exists only after the first 5.x active response). The `verdict` is `ok`, `problems`, or `unknown` when the Indexer did not answer `_field_caps`.
+
+Every search also runs this check on its own fields when its result comes back empty, and adds a [completeness notice](README.md#output-handling) naming the unmapped field.
+
+### Example
+
+Result (4.x, shortened):
+
+```text
+Index Schema:
+{
+  "data": {
+    "verdict": "problems",
+    "wazuh_major_version": 4,
+    "families": [
+      {
+        "family": "alerts",
+        "index": "wazuh-alerts-*",
+        "matching_indices": 92,
+        "status": "problems",
+        "fields": [
+          {"field": "data.srcip", "used_for": "filter", "types": ["ip", "keyword"], "status": "conflict", "detail": "mapped as ip, keyword in different indices; queries treat them differently"}
+        ],
+        "fields_ok": 9
+      },
+      {"family": "vulnerabilities", "index": "wazuh-states-vulnerabilities-*", "matching_indices": 1, "status": "ok", "fields": [], "fields_ok": 7}
+    ],
+    "note": "Only fields with a problem are listed per family. 'missing' and 'partial' fields make filters and aggregations on them return nothing or too little without an error."
   }
 }
 ```
