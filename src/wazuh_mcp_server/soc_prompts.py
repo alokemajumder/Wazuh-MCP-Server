@@ -255,6 +255,16 @@ def _incident_response(a: Dict[str, str]) -> List[Step]:
             ("get_wazuh_alerts",),
         ),
         Step(
+            f"Use get_entity_timeline (entity_type agent, value {aid}, time_range 7d) for the week before: activity "
+            "over time, tactics, and the IPs and users seen with the agent.",
+            ("get_entity_timeline",),
+        ),
+        Step(
+            "Use get_attack_chains (entity_type agent, time_range 7d) to see whether this agent, or others, show "
+            "ATT&CK tactics progressing (for example Credential Access, then Lateral Movement).",
+            ("get_attack_chains",),
+        ),
+        Step(
             f"Use get_agent_processes (agent_id {aid}) and look for the processes involved.", ("get_agent_processes",)
         ),
         Step(f"Use get_agent_ports (agent_id {aid}) for listening ports and connections.", ("get_agent_ports",)),
@@ -306,9 +316,24 @@ def _brute_force(a: Dict[str, str]) -> List[Step]:
                 ("search_security_events",),
             )
         )
+        steps.append(
+            Step(
+                f"Use get_entity_timeline (entity_type ip, value {ip}, time_range {tr}) for when this source was "
+                "active, which agents and users it touched, and in what order.",
+                ("get_entity_timeline",),
+            )
+        )
         if _is_public_ip(ip):
             steps.append(
                 Step(f"Use check_ioc_reputation (indicator {ip}, indicator_type ip).", ("check_ioc_reputation",))
+            )
+            steps.append(
+                Step(
+                    f"If, and only if, the user agrees to send the address to external threat-intel services, use "
+                    f"lookup_threat_intel (indicator {ip}, indicator_type ip). 'no_detections' or 'inconclusive' "
+                    "does not make the source safe.",
+                    ("lookup_threat_intel",),
+                )
             )
         steps.append(
             Step(
@@ -344,7 +369,23 @@ def _ioc(a: Dict[str, str]) -> List[Step]:
             ("search_security_events",),
         ),
     ]
+    if typ in (None, "ip") and _looks_like_ip(ind):
+        steps.append(
+            Step(
+                f"Use get_entity_timeline (entity_type ip, value {ind}, time_range 30d) for its activity over time "
+                "and the agents and users it was seen with.",
+                ("get_entity_timeline",),
+            )
+        )
     if not private_ip:
+        steps.append(
+            Step(
+                "If, and only if, the user agrees to send the indicator to external threat-intel services, use "
+                f"lookup_threat_intel (indicator {_q(ind)}{typ_arg}) for what they know about it. 'no_detections' "
+                "or 'inconclusive' does not make it safe.",
+                ("lookup_threat_intel",),
+            )
+        )
         steps.append(
             Step(
                 "If, and only if, the user agrees to send the indicator to an external search service, use "

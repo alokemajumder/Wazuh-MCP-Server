@@ -230,7 +230,7 @@ curl -s http://127.0.0.1:3000/mcp \
 `server/discover` returns the supported versions and capabilities:
 
 ```json
-{"resultType": "complete", "supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"], "capabilities": {"tools": {}, "prompts": {}, "resources": {}, "completions": {}}, "ttlMs": 3600000, "cacheScope": "private", "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "Wazuh MCP Server", "version": "5.2.4"}}}
+{"resultType": "complete", "supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"], "capabilities": {"tools": {}, "prompts": {}, "resources": {}, "completions": {}}, "ttlMs": 3600000, "cacheScope": "private", "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "Wazuh MCP Server", "version": "5.3.0"}}}
 ```
 
 ### Legacy handshake (2025-11-25 and earlier)
@@ -261,7 +261,7 @@ with httpx.Client(base_url=BASE) as client:
 
 Do not send an `Origin` header from scripts unless it is listed in `ALLOWED_ORIGINS`; a local test with `Origin: http://localhost` returned `403 {"detail":"Origin not allowed: http://localhost"}`.
 
-Read-only tokens see 44 tools; tokens with `wazuh:write` see all 58 (plus `list_wazuh_clusters` in [multi-cluster](MULTI_CLUSTER.md) mode).
+Read-only tokens see 47 tools; tokens with `wazuh:write` see all 61 (plus `lookup_threat_intel` when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` in [multi-cluster](MULTI_CLUSTER.md) mode).
 
 ---
 

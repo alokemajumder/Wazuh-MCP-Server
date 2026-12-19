@@ -14,7 +14,7 @@ Tools in the `analysis` toolset, plus the two that send data outside the Wazuh d
 | [`search_external_context`](#search_external_context) | `web_search` | Web search results for an indicator or topic | You.com Search API |
 | [`lookup_threat_intel`](#lookup_threat_intel) | `threat_intel` | What external threat-intel services know about an indicator (opt-in) | VirusTotal, AbuseIPDB, GreyNoise, AlienVault OTX |
 
-None of these tools queries an external threat-intelligence feed. `analyze_security_threat`, `get_entity_timeline` and `check_ioc_reputation` reflect only what your own Wazuh deployment has recorded. Conventions shared by all tools are described in the [tool reference overview](README.md).
+Only `lookup_threat_intel` queries an external threat-intelligence service, and only when an operator turns it on. `analyze_security_threat`, `get_entity_timeline`, `get_attack_chains` and `check_ioc_reputation` reflect only what your own Wazuh deployment has recorded. Conventions shared by all tools are described in the [tool reference overview](README.md).
 
 ---
 

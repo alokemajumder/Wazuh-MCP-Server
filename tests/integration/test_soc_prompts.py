@@ -150,6 +150,45 @@ class TestSteps:
         ioc_domain = _text(soc_prompts.render("ioc_investigation", {"indicator": "evil.example"}, all_tools))
         assert "only if, the user agrees" in ioc_domain
 
+    def test_external_threat_intel_needs_a_public_indicator_and_consent(self):
+        all_tools = set(mcp_server.READ_SCOPE_TOOLS)
+        assert "lookup_threat_intel" in all_tools
+        public = _text(soc_prompts.render("brute_force_investigation", {"srcip": "8.8.8.8"}, all_tools))
+        private = _text(soc_prompts.render("brute_force_investigation", {"srcip": "10.0.0.5"}, all_tools))
+        assert "lookup_threat_intel (indicator 8.8.8.8" in public and "lookup_threat_intel" not in private
+        assert "user agrees to send the address" in public
+        ioc_private = _text(soc_prompts.render("ioc_investigation", {"indicator": "192.168.1.10"}, all_tools))
+        assert "lookup_threat_intel" not in ioc_private
+        ioc_hash = _text(
+            soc_prompts.render("ioc_investigation", {"indicator": "a" * 64, "indicator_type": "hash"}, all_tools)
+        )
+        assert 'lookup_threat_intel (indicator "' + "a" * 64 + '", indicator_type hash)' in ioc_hash
+        # switched off (the tool is not in the session's tools): the step is left out
+        off = _text(
+            soc_prompts.render("ioc_investigation", {"indicator": "evil.example"}, all_tools - {"lookup_threat_intel"})
+        )
+        assert "lookup_threat_intel" not in off
+
+    def test_timeline_and_attack_chain_steps(self):
+        all_tools = set(mcp_server.READ_SCOPE_TOOLS)
+        incident = _text(soc_prompts.render("incident_response", {"agent_id": "001"}, all_tools))
+        assert "get_entity_timeline (entity_type agent, value 001, time_range 7d)" in incident
+        assert "get_attack_chains (entity_type agent, time_range 7d)" in incident
+        brute = _text(
+            soc_prompts.render("brute_force_investigation", {"srcip": "10.0.0.5", "time_range": "6h"}, all_tools)
+        )
+        assert "get_entity_timeline (entity_type ip, value 10.0.0.5, time_range 6h)" in brute
+        ioc_ip = _text(soc_prompts.render("ioc_investigation", {"indicator": "192.168.1.10"}, all_tools))
+        assert "get_entity_timeline (entity_type ip, value 192.168.1.10, time_range 30d)" in ioc_ip
+        ioc_domain = _text(soc_prompts.render("ioc_investigation", {"indicator": "evil.example"}, all_tools))
+        assert "get_entity_timeline" not in ioc_domain
+        older = _text(
+            soc_prompts.render(
+                "incident_response", {"agent_id": "001"}, all_tools - {"get_entity_timeline", "get_attack_chains"}
+            )
+        )
+        assert "get_entity_timeline" not in older and "get_attack_chains" not in older
+
     def test_vulnerability_window_is_mapped(self):
         text = _text(soc_prompts.render("shift_handover", {"time_range": "6h"}, {"get_wazuh_vulnerability_summary"}))
         assert "time_range 1d" in text

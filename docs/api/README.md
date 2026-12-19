@@ -1,7 +1,6 @@
 # Tool Reference
 
-Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 57 tools; a 58th, `list_wazuh_clusters`, is added only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
-Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 56 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by Wazuh MCP Server 5.3.0. The server registers 61 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
 
 Every parameter, type, default and limit on these pages is taken from the server's `tools/list` output and the handler code in `src/wazuh_mcp_server/server.py`. Example outputs were produced by running the real handlers against stubbed Wazuh Manager and Indexer responses.
 
@@ -13,11 +12,8 @@ Supported Wazuh versions: 4.8.0 – 4.14.11 and 5.0.0. Where a tool behaves diff
 |------|-----------|-------|
 | [Alerts](alerts.md) | `alerts` | 5 |
 | [Agents](agents.md) | `agents` | 7 |
-| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 4 |
-| [Security analysis](security-analysis.md) | `analysis`, `web_search` | 6 |
-| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 3 |
-| [Security analysis](security-analysis.md) | `analysis`, `web_search` | 7 |
-| [Security analysis](security-analysis.md) | `analysis`, `web_search`, `threat_intel` | 7 |
+| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 5 |
+| [Security analysis](security-analysis.md) | `analysis`, `web_search`, `threat_intel` | 9 |
 | [Compliance and reporting](compliance-reporting.md) | `compliance` | 6 |
 | [System monitoring](system-monitoring.md) | `system` | 9 (+ `list_wazuh_clusters`) |
 | [Manager logs](log-management.md) | `system` | 2 |

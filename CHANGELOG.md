@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-19
+
+A blue-team release: results that say when they are incomplete, vulnerability triage by exploitation evidence, timelines and ATT&CK progression for investigations, SOC prompts, and an opt-in threat-intel lookup. 61 tools (from 56), plus `lookup_threat_intel` when enabled. Everything that downloads or sends data is off by default, and no existing setting changes meaning, so a 5.2.x configuration starts unchanged. Supported Wazuh versions are unchanged: 4.8.0 – 4.14.11 and 5.0.0.
+
 ### Added
-- **Opt-in external threat intelligence.** New tool `lookup_threat_intel` (`threat_intel` toolset) looks an IP, domain, file hash or URL up with VirusTotal (default) and, if listed in `WAZUH_THREAT_INTEL_PROVIDERS`, AbuseIPDB, GreyNoise and AlienVault OTX, and combines the answers into `malicious`, `suspicious`, `no_detections` or `inconclusive`. Nothing is ever reported as clean: `no_detections` is qualified, and a provider without data, or one that failed or was rate-limited, gives no verdict. Off and unlisted unless `WAZUH_THREAT_INTEL=true`. Private and reserved IPs, internal names and URLs with credentials are never sent. Answers are cached (`WAZUH_THREAT_INTEL_CACHE_HOURS`, default 24) and each outbound call is audited. See [security analysis](docs/api/security-analysis.md#lookup_threat_intel) and [configuration](docs/configuration.md#external-threat-intelligence).
+
+#### Results you can trust
 - **Completeness notice.** A tool result that is missing parts ends with `[Result completeness: PARTIAL]` and one line per missing part with its cause, so missing data is not read as zero, clean or compliant. A result without the notice was read in full. It is added for:
   - Indexer searches answered with failed shards or a timed-out search (HTTP 200 with partial hits);
   - Manager API reads that return `failed_items`, including cached ones;
@@ -16,20 +21,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - responses cut to fit `MAX_TOOL_RESPONSE_CHARS`. The notice is sized before the cut, so it is never cut off.
 
   The `initialize` instructions tell the client model how to read it. See [output handling](docs/api/README.md#output-handling).
-- **SOC prompts:** `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation` and `shift_handover`. Each lists only the steps whose tools the session can call (toolsets, token scope, server version), so a read-only session is never told to run a containment tool; containment is planned for human approval with its verification and undo tool. See [prompts](docs/api/prompts.md).
-- **Analysis rules resource** `wazuh://guide/analysis-rules` (Markdown): evidence, missing data, Wazuh rule levels 0–16 and 5.x severities, verdict vocabulary, and when actions need approval. The SOC prompts embed it.
-- `completion/complete` suggests `ISO27001` for `framework`, `12h` for `time_range`, and `indicator_type` values.
+- **Unmapped-field notice.** When an Indexer search comes back empty, the server checks the fields it filtered or aggregated on with `_field_caps` (cached for 10 minutes) and adds a completeness notice if a field is not mapped in all or some of the matching indices, or if no index matches the pattern. OpenSearch answers those cases with zero hits, not an error. A field an index's dynamic templates would map when it first arrives (how every Wazuh 5.x index works) is not reported: no document has had it yet, so the empty result is right.
+- New tool `check_index_schema` (`system` toolset) checks every field the alert, vulnerability, inventory, SCA and FIM tools rely on and reports `missing`, `partial`, `conflict` and `not_aggregatable` fields per index family, and `not_seen_yet` for fields the index templates will map once data has them.
+- `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
+- `get_iso27001_alerts` returns `total_alerts_matching`.
+
+#### Vulnerability triage
 - **Vulnerability intelligence** (`WAZUH_VULN_INTEL=true`, off by default). The server downloads the CISA Known Exploited Vulnerabilities catalog and the FIRST EPSS daily scores, refreshes them every 24 hours, and looks CVEs up locally, so no CVE id or other data is sent out. Feed URLs can point at an internal mirror or a local file. See [vulnerability intelligence](docs/api/vulnerabilities.md#vulnerability-intelligence).
   - `get_wazuh_vulnerabilities` and `get_wazuh_critical_vulnerabilities` add `exploit_intel` (KEV entry, EPSS score and percentile, priority `act` / `attend` / `track` / `unknown`) to each record and `group_by: "cve"` group.
   - New tool `get_vulnerability_priorities` ranks every open CVE in the Indexer, not a top-N sample, by KEV listing and EPSS, with affected agents and packages.
   - A feed that cannot be downloaded leaves priorities `unknown`, never lower, and adds a completeness notice.
 - New tool `check_vulnerability_pipeline` tells "no vulnerabilities" from "not scanned". It checks, read-only, that the scanner is enabled and writing to the Indexer (4.x `index-status`), that its CVE feed is loaded (5.x node status), recent scanner errors in the Manager log, that the vulnerability index exists, and which active agents have no findings because they have no package inventory (including 4.x agents on a 5.x Manager). It returns a `healthy` / `degraded` / `broken` / `unknown` verdict. See [check_vulnerability_pipeline](docs/api/vulnerabilities.md#check_vulnerability_pipeline).
-- **Unmapped-field notice.** When an Indexer search comes back empty, the server checks the fields it filtered or aggregated on with `_field_caps` (cached for 10 minutes) and adds a completeness notice if a field is not mapped in all or some of the matching indices, or if no index matches the pattern. OpenSearch answers those cases with zero hits, not an error. A field an index's dynamic templates would map when it first arrives (how every Wazuh 5.x index works) is not reported: no document has had it yet, so the empty result is right.
-- New tool `check_index_schema` (`system` toolset) checks every field the alert, vulnerability, inventory, SCA and FIM tools rely on and reports `missing`, `partial`, `conflict` and `not_aggregatable` fields per index family, and `not_seen_yet` for fields the index templates will map once data has them.
+
+#### Investigation
 - New tool `get_entity_timeline` (`analysis` toolset): one IP address, agent or user across alerts (4.x) or findings (5.x) in time order. It searches every field that can hold the entity (source, destination, Windows and Office 365 fields on 4.x; ECS source, destination, client, server, user and related fields on 5.x) and returns first and last seen, activity over time, top rules, levels, ATT&CK tactics, the agents, IPs and users seen with it, and the newest events with the entity's role in each. For an agent it adds the Manager's record.
 - New tool `get_attack_chains` (`analysis` toolset) ranks agents, source IPs or users by how far their alerts reach along the MITRE ATT&CK tactics in a window: the tactics in the order first seen, with alert counts, highest level and techniques, and a score of tactic weights plus points for each step further along the matrix. Tactics follow ATT&CK Enterprise v19 (Stealth and Defense Impairment); Wazuh's Defense Evasion counts as Stealth. Weights are set with `WAZUH_ATTACK_TACTIC_WEIGHTS` and `WAZUH_ATTACK_PROGRESSION_WEIGHT`.
-- `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
-- `get_iso27001_alerts` returns `total_alerts_matching`.
+
+#### External threat intelligence (opt-in)
+- **Opt-in external threat intelligence.** New tool `lookup_threat_intel` (`threat_intel` toolset) looks an IP, domain, file hash or URL up with VirusTotal (default) and, if listed in `WAZUH_THREAT_INTEL_PROVIDERS`, AbuseIPDB, GreyNoise and AlienVault OTX, and combines the answers into `malicious`, `suspicious`, `no_detections` or `inconclusive`. Nothing is ever reported as clean: `no_detections` is qualified, and a provider without data, or one that failed or was rate-limited, gives no verdict. Off and unlisted unless `WAZUH_THREAT_INTEL=true`. Private and reserved IPs, internal names and URLs with credentials are never sent. Answers are cached (`WAZUH_THREAT_INTEL_CACHE_HOURS`, default 24) and each outbound call is audited. See [security analysis](docs/api/security-analysis.md#lookup_threat_intel) and [configuration](docs/configuration.md#external-threat-intelligence).
+
+#### Prompts and guidance
+- **SOC prompts:** `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation` and `shift_handover`. Each lists only the steps whose tools the session can call (toolsets, token scope, server version), so a read-only session is never told to run a containment tool; containment is planned for human approval with its verification and undo tool. See [prompts](docs/api/prompts.md). `incident_response` uses `get_entity_timeline` and `get_attack_chains`; `brute_force_investigation` and `ioc_investigation` use the timeline, and offer `lookup_threat_intel` for public indicators only, and only if the user agrees.
+- **Analysis rules resource** `wazuh://guide/analysis-rules` (Markdown): evidence, missing data, Wazuh rule levels 0–16 and 5.x severities, verdict vocabulary, and when actions need approval. The SOC prompts embed it.
+- `completion/complete` suggests `ISO27001` for `framework`, `12h` for `time_range`, and `indicator_type` values.
+
+#### Command line
+- `wazuh-mcp-server -V` / `--version` prints the version and exits without reading any configuration (contributed by @AAD0098, #183, closes #177).
 
 ### Fixed
 - `perform_risk_assessment` dropped a failed vulnerability, alert or SCA query without a trace, so an Indexer outage produced a lower risk score.
@@ -44,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_iso27001_alerts` returned a failed alert query as a success result. It now returns an error.
 - `get_iso27001_dashboard` and `get_iso27001_alerts` scored controls from a 500-alert sample without saying so, and the dashboard's vulnerability counts stopped at 500 per agent without saying so. Both are now reported.
 
-See [UPGRADING.md](UPGRADING.md#upgrading-to-the-next-release-unreleased) for the value changes.
+See [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-530) for the value changes and new settings.
 
 ## [5.2.4] - 2026-12-19
 

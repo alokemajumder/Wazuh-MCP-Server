@@ -1,8 +1,29 @@
 # Upgrading
 
-## Upgrading to the next release (unreleased)
+## Upgrading to 5.3.0
 
-No configuration changes are required. `prompts/list` returns five more prompts and `resources/list` one more resource (`wazuh://guide/analysis-rules`, `text/markdown`); the existing ones are unchanged. Vulnerability intelligence is new and off unless `WAZUH_VULN_INTEL=true`; with it off, vulnerability results are unchanged ([configuration](docs/configuration.md#optional-integrations)). The `vulnerabilities` toolset gains `get_vulnerability_priorities`, so a `WAZUH_TOOLSETS=vulnerabilities` deployment lists one more tool; hide it with `WAZUH_DISABLED_TOOLS=get_vulnerability_priorities` if needed. The `vulnerabilities` toolset gains `check_vulnerability_pipeline`, so a `WAZUH_TOOLSETS=vulnerabilities` deployment lists one more tool; it needs no permission the read tools did not already use. The `system` toolset gains `check_index_schema`. An empty Indexer search may now make one `_field_caps` request, and when a field is missing from an index one `_mapping` request for its dynamic templates (each at most once per index pattern every 10 minutes). `read` covers the first; the second needs `indices:admin/mappings/get` and is skipped without it. The `analysis` toolset gains `get_entity_timeline`. The `analysis` toolset gains `get_attack_chains`; its optional `WAZUH_ATTACK_TACTIC_WEIGHTS` and `WAZUH_ATTACK_PROGRESSION_WEIGHT` fail startup when set to an invalid value. The new `lookup_threat_intel` stays unlisted unless you set `WAZUH_THREAT_INTEL=true`; once it is on, a listed provider without its API key, or an invalid `WAZUH_THREAT_INTEL_*` value, fails startup. A result that is missing parts now ends with a `[Result completeness: PARTIAL]` notice ([output handling](docs/api/README.md#output-handling)); a result without it is unchanged. Scripts that parse tool output should know about these value changes, each made so that missing data no longer looks like a real answer:
+No configuration changes are required: a 5.2.x configuration starts unchanged, and every new feature that downloads or sends data is off until you turn it on.
+
+**More tools in existing toolsets.** A deployment that limits `WAZUH_TOOLSETS` lists these if it includes their toolset; hide any of them with `WAZUH_DISABLED_TOOLS`. All are read-only (`wazuh:read`).
+
+| Toolset | New tools |
+|---------|-----------|
+| `vulnerabilities` | `get_vulnerability_priorities` (returns an error until `WAZUH_VULN_INTEL=true`), `check_vulnerability_pipeline` |
+| `analysis` | `get_entity_timeline`, `get_attack_chains` |
+| `system` | `check_index_schema` |
+| `threat_intel` (new) | `lookup_threat_intel`, listed only when `WAZUH_THREAT_INTEL=true` |
+
+**New settings**, all optional. Each is checked at startup, and a bad value stops the server ([configuration](docs/configuration.md)):
+
+- `WAZUH_VULN_INTEL` and the `WAZUH_VULN_*` feed settings: CISA KEV and FIRST EPSS downloads. Nothing about your environment is sent.
+- `WAZUH_ATTACK_TACTIC_WEIGHTS`, `WAZUH_ATTACK_PROGRESSION_WEIGHT`: scoring for `get_attack_chains`.
+- `WAZUH_THREAT_INTEL`, `WAZUH_THREAT_INTEL_PROVIDERS`, `VIRUSTOTAL_API_KEY`, `ABUSEIPDB_API_KEY`, `GREYNOISE_API_KEY`, `OTX_API_KEY`, `WAZUH_THREAT_INTEL_CACHE_HOURS`, `WAZUH_THREAT_INTEL_INTERNAL_DOMAINS`. With `WAZUH_THREAT_INTEL=true`, a listed provider without its required key stops startup. Read [the notes on VirusTotal's terms](docs/configuration.md#external-threat-intelligence) first.
+
+**Prompts and resources.** `prompts/list` returns five more prompts and `resources/list` one more resource (`wazuh://guide/analysis-rules`, `text/markdown`); the existing ones are unchanged.
+
+**Indexer requests.** An empty Indexer search may now make one `_field_caps` request, and when a field is missing from an index one `_mapping` request for its dynamic templates (each at most once per index pattern every 10 minutes). `read` covers the first; the second needs `indices:admin/mappings/get` and is skipped without it.
+
+**Output.** A result that is missing parts now ends with a `[Result completeness: PARTIAL]` notice ([output handling](docs/api/README.md#output-handling)); a result without it is unchanged. Scripts that parse tool output should know about these value changes, each made so that missing data no longer looks like a real answer:
 
 | Tool | Field | Before | Now |
 |------|-------|--------|-----|

@@ -21,7 +21,8 @@ The first five prompts in the table are built from steps that each name the tool
 
 - **Only callable tools.** A step is left out when one of its tools is not available to the session: hidden by `WAZUH_TOOLSETS` or `WAZUH_DISABLED_TOOLS`, not allowed by the token's scope, or not in this server version. The remaining steps are numbered in order.
 - **Containment.** `incident_response` and `brute_force_investigation` end with the containment options the session can actually use, each with its verification tool and, where one exists, its undo tool. The model is told to present a plan and wait for a human to approve each action by name and target. A read-only session is told it cannot contain and should write the plan for an operator.
-- **Private addresses.** An RFC 1918, loopback, link-local or documentation address is not given to `check_ioc_reputation`, and `ioc_investigation` offers `search_external_context` only for other indicators and only "if the user agrees", because that tool sends the query to You.com.
+- **Private addresses and external lookups.** An RFC 1918, loopback, link-local or documentation address is not given to `check_ioc_reputation`. `search_external_context` (You.com) and `lookup_threat_intel` (threat-intel services, listed only when `WAZUH_THREAT_INTEL=true`) are offered only for other indicators, and only "if the user agrees", because they send the indicator outside the network.
+- **Timelines and attack chains.** `incident_response` adds the agent's 7-day `get_entity_timeline` and `get_attack_chains`; `brute_force_investigation` and `ioc_investigation` add the timeline of a source or indicator IP.
 - **The guide is attached.** Each result has two messages: the workflow, and the analysis rules as an embedded resource (`type: resource`), so the model reads them with the workflow.
 
 ### Arguments
@@ -39,7 +40,7 @@ Control characters are replaced by a space, other text arguments are cut at 200 
 
 ### Example
 
-`prompts/get` with `{"name": "brute_force_investigation", "arguments": {"srcip": "8.8.8.8"}}` and a read-only token returns, as the first message:
+`prompts/get` with `{"name": "brute_force_investigation", "arguments": {"srcip": "8.8.8.8"}}` and a read-only token returns, as the first message (with `WAZUH_THREAT_INTEL=true` a `lookup_threat_intel` step follows step 5):
 
 ```text
 Investigate failed authentication activity in Wazuh.
@@ -48,9 +49,10 @@ Steps:
 1. Use get_wazuh_alerts (rule_groups ["authentication_failed", "authentication_failures"], timestamp_start now-24h) for failed logins. Group them by source IP, user and agent.
 2. Use get_wazuh_alerts (rule_groups ["authentication_success"], timestamp_start now-24h) and look for a successful login from a source or for a user that had failures first. That sequence suggests a compromised account and outranks everything else in this investigation.
 3. Use search_security_events (query "8.8.8.8", srcip 8.8.8.8, time_range 24h) for everything else from this source.
-4. Use check_ioc_reputation (indicator 8.8.8.8, indicator_type ip).
-5. Use wazuh_check_blocked_ip (ip_address 8.8.8.8) to see whether it is already blocked.
-6. Decide: password spraying (one source, many users), credential stuffing or a targeted attack (many attempts on one user), or a user who forgot a password. Give the verdict with evidence.
+4. Use get_entity_timeline (entity_type ip, value 8.8.8.8, time_range 24h) for when this source was active, which agents and users it touched, and in what order.
+5. Use check_ioc_reputation (indicator 8.8.8.8, indicator_type ip).
+6. Use wazuh_check_blocked_ip (ip_address 8.8.8.8) to see whether it is already blocked.
+7. Decide: password spraying (one source, many users), credential stuffing or a targeted attack (many attempts on one user), or a user who forgot a password. Give the verdict with evidence.
 
 This session cannot run containment actions. Write the containment plan for an operator: each action, its exact target, what it will disrupt, and how to verify and undo it.
 

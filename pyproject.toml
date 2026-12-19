@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wazuh-mcp-server"
-version = "5.2.4"
+version = "5.3.0"
 description = "MCP server for Wazuh SIEM/XDR: alerts, vulnerabilities, compliance, threat hunting and active response over Streamable HTTP"
 readme = "README.md"
 license = {text = "MIT"}

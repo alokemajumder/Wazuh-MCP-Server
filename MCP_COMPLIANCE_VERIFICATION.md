@@ -55,7 +55,7 @@ The old HTTP+SSE transport (2024-11-05) is not available; clients must use Strea
 | `server/discover` | Implemented | Returns `supportedVersions` (all five), `capabilities` (`tools`, `prompts`, `resources`, `completions`), `instructions`, `resultType`, `ttlMs: 3600000`, `cacheScope: "private"`, and `serverInfo` in `_meta` |
 | `resultType` on results | `"complete"` on every modern success result | `handle_modern_request` |
 | CacheableResult hints | `ttlMs` and `cacheScope: "private"` on `server/discover`, `tools/list`, `prompts/list`, `resources/list`, `resources/read`, `resources/templates/list` | `CACHEABLE_METHOD_TTLS` |
-| `serverInfo` | `_meta["io.modelcontextprotocol/serverInfo"] = {"name":"Wazuh MCP Server","version":"5.2.4"}` | discover response |
+| `serverInfo` | `_meta["io.modelcontextprotocol/serverInfo"] = {"name":"Wazuh MCP Server","version":"5.3.0"}` | discover response |
 | Modern header without `_meta` | HTTP 400, `-32020` | see below |
 | `MCP-Protocol-Version` vs `_meta` mismatch | HTTP 400, `-32020` | `handle_modern_request` |
 | `Mcp-Method` must match body `method` | HTTP 400, `-32020` | see below |
@@ -117,7 +117,7 @@ in-flight calls are not interrupted).
 
 | List | Count |
 |---|---|
-| Tools | 58 with a write-scoped token (44 read, 14 write); 44 with a read-only token. A clusters file adds `list_wazuh_clusters`. `WAZUH_TOOLSETS`/`WAZUH_DISABLED_TOOLS` reduce the list. |
+| Tools | 61 with a write-scoped token (47 read, 14 write); 47 with a read-only token. `WAZUH_THREAT_INTEL=true` adds `lookup_threat_intel` (read); a clusters file adds `list_wazuh_clusters`. `WAZUH_TOOLSETS`/`WAZUH_DISABLED_TOOLS` reduce the list. |
 | Prompts | 10 |
 | Resources | 7 (`wazuh://manager/info`, `wazuh://agents/summary`, `wazuh://alerts/recent`, `wazuh://cluster/status`, `wazuh://rules/summary`, `wazuh://vulnerabilities/critical`, `wazuh://guide/analysis-rules` as `text/markdown`) |
 | Resource templates | 3 (`wazuh://agents/{agent_id}/info`, `.../alerts`, `.../vulnerabilities`) |
