@@ -32,6 +32,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from wazuh_mcp_server import __version__, completeness, soc_prompts
 from wazuh_mcp_server.api.wazuh_client import WazuhClient
 from wazuh_mcp_server.api.wazuh_indexer import IndexerNotConfiguredError
+from wazuh_mcp_server.attack_chains import find_chains as find_attack_chains
+from wazuh_mcp_server.attack_chains import load_weights as load_attack_weights
 from wazuh_mcp_server.auth import create_access_token
 from wazuh_mcp_server.config import WazuhConfig, get_config, validate_positive_int
 from wazuh_mcp_server.entity_timeline import build_timeline as build_entity_timeline
@@ -2045,6 +2047,12 @@ WRITE_SCOPE_TOOLS = frozenset(
 # time_range values as OpenSearch date math
 _TIMELINE_RANGES = {"1h": "1h", "6h": "6h", "12h": "12h", "24h": "24h", "1d": "24h", "7d": "7d", "30d": "30d"}
 
+# time_range values as OpenSearch date math
+_TIME_RANGE_MATH = {"1h": "1h", "6h": "6h", "12h": "12h", "24h": "24h", "1d": "24h", "7d": "7d", "30d": "30d"}
+
+# ATT&CK tactic weights for get_attack_chains; a bad WAZUH_ATTACK_* value stops startup here
+attack_chain_weights = load_attack_weights()
+
 # Audit logger for destructive operations
 audit_logger = logging.getLogger("wazuh_mcp_server.audit")
 
@@ -2072,6 +2080,7 @@ READ_SCOPE_TOOLS = frozenset(
         "check_vulnerability_pipeline",
         "analyze_security_threat",
         "get_entity_timeline",
+        "get_attack_chains",
         "check_ioc_reputation",
         "search_external_context",
         "perform_risk_assessment",
@@ -2573,7 +2582,7 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
             ),
             "inputSchema": {"type": "object", "properties": {}, "required": []},
         },
-        # Security Analysis Tools (8 tools)
+        # Security Analysis Tools (9 tools)
         {
             "name": "get_entity_timeline",
             "description": (
@@ -2616,6 +2625,46 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                     },
                 },
                 "required": ["entity_type", "value"],
+            },
+        },
+        {
+            "name": "get_attack_chains",
+            "description": (
+                "Rank agents, source IPs or users by how far their alerts reach along the MITRE ATT&CK tactics "
+                "in a window. For each it returns the tactics in the order first seen, with alert counts, highest "
+                "level and techniques, and a score: tactic weights plus points for each step further along the "
+                "matrix. Use it to find hosts or accounts where activity progresses (e.g. Credential Access, then "
+                "Lateral Movement, then Exfiltration). A ranking for review, not a verdict. Requires "
+                "WAZUH_INDEXER_HOST"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "entity_type": {"type": "string", "enum": ["agent", "ip", "user"], "default": "agent"},
+                    "time_range": {
+                        "type": "string",
+                        "enum": ["1h", "6h", "12h", "24h", "7d", "30d"],
+                        "default": "24h",
+                        "description": "Window ending now. Ignored when start is given",
+                    },
+                    "start": {"type": "string", "description": "Window start, ISO 8601 or date math"},
+                    "end": {"type": "string", "description": "Window end (default now)"},
+                    "min_tactics": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 15,
+                        "default": 2,
+                        "description": "Leave out entities with fewer distinct tactics",
+                    },
+                    "min_level": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 16,
+                        "description": "Only count alerts at or above this rule level",
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                },
+                "required": [],
             },
         },
         {
@@ -3643,6 +3692,29 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             result = await build_entity_timeline(wazuh_client, entity_type, value, start, end, limit, ci)
             _success = True
             return _tool_result(f"Entity Timeline:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_attack_chains":
+            entity_type = str(arguments.get("entity_type") or "agent").strip().lower()
+            if entity_type not in ("agent", "ip", "user"):
+                raise ToolValidationError("entity_type", f"invalid value '{entity_type}'", "Use agent, ip or user")
+            start = validate_timestamp(arguments.get("start"), param_name="start")
+            end = validate_timestamp(arguments.get("end"), param_name="end") or "now"
+            if not start:
+                start = f"now-{_TIME_RANGE_MATH[validate_time_range(arguments.get('time_range'))]}"
+            min_tactics = validate_limit(
+                arguments.get("min_tactics"), min_val=1, max_val=15, default=2, param_name="min_tactics"
+            )
+            min_level = None
+            if arguments.get("min_level") is not None:
+                min_level = validate_limit(arguments.get("min_level"), min_val=0, max_val=16, param_name="min_level")
+            limit = validate_limit(arguments.get("limit"), min_val=1, max_val=100, default=20)
+            if getattr(wazuh_client, "_indexer_client", None) is None:
+                raise IndexerNotConfiguredError()
+            result = await find_attack_chains(
+                wazuh_client, entity_type, start, end, min_tactics, min_level, limit, attack_chain_weights
+            )
+            _success = True
+            return _tool_result(f"Attack Chains:\n{json.dumps(result, indent=2, default=str)}")
 
         elif tool_name == "analyze_security_threat":
             indicator_type = validate_indicator_type(arguments.get("indicator_type"))

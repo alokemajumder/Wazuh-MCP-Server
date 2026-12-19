@@ -6,6 +6,7 @@ Tools in the `analysis` toolset, plus `search_external_context`, which is in its
 |------|---------|---------|-------------|
 | [`analyze_security_threat`](#analyze_security_threat) | `analysis` | Alerts that mention an indicator | Indexer |
 | [`get_entity_timeline`](#get_entity_timeline) | `analysis` | Everything about one IP, agent or user in time order, with summaries | Indexer (+ Manager API for agents) |
+| [`get_attack_chains`](#get_attack_chains) | `analysis` | Agents, IPs or users ranked by how far their alerts reach along the ATT&CK tactics | Indexer |
 | [`check_ioc_reputation`](#check_ioc_reputation) | `analysis` | Local sighting count and highest alert level for an indicator | Indexer |
 | [`perform_risk_assessment`](#perform_risk_assessment) | `analysis` | Weighted risk score for one agent or the environment | Manager API + Indexer |
 | [`get_top_security_threats`](#get_top_security_threats) | `analysis` | Rules ranked by severity, volume and spread | Indexer |
@@ -189,6 +190,102 @@ Entity Timeline:
 ```
 
 Here the source that brute-forced `admin` and `oracle` then logged in as `deploy`: the success at the end is the event to act on.
+
+---
+
+## get_attack_chains
+
+Ranks agents, source IPs or users by how far their alerts reach along the MITRE ATT&CK tactics in a window, so a host where credential theft was followed by lateral movement and exfiltration stands out from one with many unrelated low-level alerts.
+
+- **Scope:** `wazuh:read`
+- **Data source:** Indexer, `wazuh-alerts-*` (4.x) or `wazuh-findings-v5*` (5.x): one aggregation over the alerts that carry a tactic (`rule.mitre.tactic` / `wazuh.rule.mitre.tactic.name`).
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `entity_type` | string | no | `agent` | `agent`, `ip`, `user` |
+| `time_range` | string | no | `24h` | `1h`, `6h`, `12h`, `24h`, `7d`, `30d`. Ignored when `start` is given |
+| `start` | string | no | | ISO 8601 or date math |
+| `end` | string | no | `now` | Same formats |
+| `min_tactics` | integer | no | 2 | 1-15: leave out entities with fewer distinct tactics |
+| `min_level` | integer | no | | 0-16: only count alerts at or above this rule level (on 5.x, the severities at or above it) |
+| `limit` | integer | no | 20 | 1-100 |
+
+Entities are read from `agent.id` / `wazuh.agent.id`; for `ip` from `data.srcip` and `data.win.eventdata.ipAddress` (4.x) or `source.ip` and `client.ip` (5.x); for `user` from `data.srcuser`, `data.dstuser` and `data.win.eventdata.targetUserName` (4.x) or `user.name`, `user.target.name`, `source.user.name` and `destination.user.name` (5.x).
+
+### Score
+
+```text
+score = sum of the weights of the entity's distinct tactics
+      + progression_weight x forward steps
+```
+
+The tactics are put in the order each was first seen. A forward step is two consecutive tactics where the later one sits further along the Enterprise matrix (stage 1 Reconnaissance to stage 15 Impact). The same tactics seen in reverse order score lower than a progression. `score_parts` shows both terms.
+
+Default weights: Reconnaissance 1, Resource Development 1, Initial Access 3, Execution 3, Persistence 3, Privilege Escalation 4, Stealth 3, Defense Impairment 4, Credential Access 4, Discovery 2, Lateral Movement 5, Collection 3, Command and Control 5, Exfiltration 6, Impact 6. A tactic outside this list counts 1 and has no stage. Progression weight 2. Change them with `WAZUH_ATTACK_TACTIC_WEIGHTS` and `WAZUH_ATTACK_PROGRESSION_WEIGHT` ([configuration](../configuration.md#tool-exposure-and-output)); the weights in use are returned under `scoring`.
+
+### Notes
+
+- Tactics follow ATT&CK Enterprise v19, which replaced Defense Evasion with Stealth (TA0005) and Defense Impairment (TA0112). Wazuh rules still tag Defense Evasion; it is counted as Stealth, and `as_tagged` keeps the name the rule used. Tactic IDs are accepted as well as names.
+- The matrix order is a proxy for progression, not the order every intrusion follows. Credential Access followed by Privilege Escalation, a common sequence, is not a forward step because Privilege Escalation comes earlier in the matrix.
+- The score ranks entities for review. Tactics come from the rules that fired, so a noisy or mis-tagged rule can put an innocent host high. Read the `chain` before acting; `get_entity_timeline` shows the events behind it.
+- For `ip` and `user`, an entity is merged across its fields. An alert with the same user in two fields (actor and target) is counted once: counts take the larger of the two, so they are lower bounds. Windows' `-` placeholder is ignored.
+- Up to 5 x `limit` entities per field (at least 50, at most 500), those with the most distinct tactics, are examined. When a field reaches that cap, `candidates_examined` and the note say so.
+- On 5.x, response requests this server writes to findings streams and migrated 4.x alerts are left out.
+
+### Example
+
+Arguments:
+
+```json
+{"entity_type": "agent", "limit": 1}
+```
+
+Result (from a test Indexer with the Wazuh 4.14 alert template):
+
+```text
+Attack Chains:
+{
+  "data": {
+    "entity_type": "agent",
+    "window": {"start": "now-24h", "end": "now"},
+    "wazuh_major_version": 4,
+    "alerts_with_tactics": 18,
+    "min_tactics": 2,
+    "entities_found": 2,
+    "entities": [
+      {
+        "entity": "001",
+        "score": 20.0,
+        "score_parts": {"tactic_weights": 16.0, "forward_steps": 2, "progression_points": 4.0},
+        "tactics": 4,
+        "furthest_stage": "Command and Control",
+        "max_level": 12,
+        "alerts": 5,
+        "first_seen": "2026-12-19T09:00:00.000Z",
+        "last_seen": "2026-12-19T10:30:00.000Z",
+        "chain": [
+          {"tactic": "Credential Access", "tactic_id": "TA0006", "stage": 9, "as_tagged": ["Credential Access"], "first_seen": "2026-12-19T09:00:00.000Z", "last_seen": "2026-12-19T09:01:00.000Z", "alerts": 2, "max_level": 10, "techniques": ["T1110"], "weight": 4.0},
+          {"tactic": "Privilege Escalation", "tactic_id": "TA0004", "stage": 6, "as_tagged": ["Privilege Escalation"], "first_seen": "2026-12-19T09:30:00.000Z", "last_seen": "2026-12-19T09:30:00.000Z", "alerts": 1, "max_level": 12, "techniques": ["T1548"], "weight": 4.0},
+          {"tactic": "Stealth", "tactic_id": "TA0005", "stage": 7, "as_tagged": ["Defense Evasion"], "first_seen": "2026-12-19T10:00:00.000Z", "last_seen": "2026-12-19T10:00:00.000Z", "alerts": 1, "max_level": 9, "techniques": ["T1070"], "weight": 3.0},
+          {"tactic": "Command and Control", "tactic_id": "TA0011", "stage": 13, "as_tagged": ["Command and Control"], "first_seen": "2026-12-19T10:30:00.000Z", "last_seen": "2026-12-19T10:30:00.000Z", "alerts": 1, "max_level": 12, "techniques": ["T1071"], "weight": 5.0}
+        ],
+        "agents": ["web01"]
+      }
+    ],
+    "scoring": {
+      "formula": "sum of distinct tactic weights + progression_weight x forward steps",
+      "progression_weight": 2.0,
+      "tactic_weights": {"Reconnaissance": 1.0, "...": "...", "Impact": 6.0},
+      "unknown_tactic_weight": 1.0
+    },
+    "note": "A ranking for review, not a verdict: tactics come from the rules that fired. Check the chain and its first_seen order before acting."
+  }
+}
+```
+
+`001` went from Credential Access through Privilege Escalation and Stealth to Command and Control; two of those steps move further along the matrix. The second entity found, which had Command and Control, Stealth and Credential Access in that order and only level-3 alerts, scored 14.
 
 ---
 

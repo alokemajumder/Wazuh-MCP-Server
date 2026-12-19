@@ -47,6 +47,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `check_vulnerability_pipeline` | read | Manager + Indexer | [vulnerabilities](vulnerabilities.md#check_vulnerability_pipeline) |
 | `analyze_security_threat` | read | Indexer | [security-analysis](security-analysis.md#analyze_security_threat) |
 | `get_entity_timeline` | read | Indexer, Manager API | [security-analysis](security-analysis.md#get_entity_timeline) |
+| `get_attack_chains` | read | Indexer | [security-analysis](security-analysis.md#get_attack_chains) |
 | `check_ioc_reputation` | read | Indexer | [security-analysis](security-analysis.md#check_ioc_reputation) |
 | `perform_risk_assessment` | read | Manager + Indexer | [security-analysis](security-analysis.md#perform_risk_assessment) |
 | `get_top_security_threats` | read | Indexer | [security-analysis](security-analysis.md#get_top_security_threats) |
