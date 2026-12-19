@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - responses cut to fit `MAX_TOOL_RESPONSE_CHARS`. The notice is sized before the cut, so it is never cut off.
 
   The `initialize` instructions tell the client model how to read it. See [output handling](docs/api/README.md#output-handling).
+- **SOC prompts:** `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation` and `shift_handover`. Each lists only the steps whose tools the session can call (toolsets, token scope, server version), so a read-only session is never told to run a containment tool; containment is planned for human approval with its verification and undo tool. See [prompts](docs/api/prompts.md).
+- **Analysis rules resource** `wazuh://guide/analysis-rules` (Markdown): evidence, missing data, Wazuh rule levels 0–16 and 5.x severities, verdict vocabulary, and when actions need approval. The SOC prompts embed it.
+- `completion/complete` suggests `ISO27001` for `framework`, `12h` for `time_range`, and `indicator_type` values.
 - `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
 - `get_iso27001_alerts` returns `total_alerts_matching`.
 

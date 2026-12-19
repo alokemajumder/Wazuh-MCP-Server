@@ -26,7 +26,7 @@ Let your Agents or an MCP client — Claude, Open WebUI backed by a local model,
 
 ## Overview
 
-- **56 tools** in 8 toolsets: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 5 guided prompts, 6 resources and 3 resource templates.
+- **56 tools** in 8 toolsets: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 10 guided prompts (including SOC workflows for alert triage, incident response, brute force, IOC investigation and shift handover), 7 resources and 3 resource templates.
 - **Read-only by default.** The 14 state-changing tools require the `wazuh:write` scope, which is never granted implicitly.
 - **MCP transport:** Streamable HTTP at `/mcp`. Serves protocol revision 2026-07-28 (stateless requests) and the `initialize` handshake for 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. The legacy HTTP+SSE endpoint `/sse` returns `410 Gone`.
 - **Authentication:** bearer tokens minted from an API key; OAuth 2.0 (authorization code + PKCE) with sign-in by API key or at an OpenID Connect provider (Entra ID, Google Workspace, Okta, Keycloak); or no auth for local development.
@@ -174,7 +174,7 @@ For smaller models, expose fewer tools with `WAZUH_TOOLSETS` / `WAZUH_DISABLED_T
 - Every tool carries MCP annotations derived from its scope: read tools are `readOnlyHint: true`; containment tools are `destructiveHint: true`; rollback tools are `destructiveHint: false`; only `search_external_context` is `openWorldHint: true`.
 - Input schemas are closed (`additionalProperties: false`); undeclared arguments are refused.
 - Timestamp filters accept ISO 8601 or OpenSearch date math (`now-24h`).
-- Prompts: `security_investigation`, `threat_hunt`, `compliance_audit`, `vulnerability_assessment`, `iso27001_assessment`.
+- Prompts: `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation`, `shift_handover`, `security_investigation`, `threat_hunt`, `compliance_audit`, `vulnerability_assessment`, `iso27001_assessment`. The first five list only the steps whose tools the session can call and attach the analysis rules (`wazuh://guide/analysis-rules`). See [prompts](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/api/prompts.md).
 
 Per-tool parameters: [API documentation](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/docs/api/).
 

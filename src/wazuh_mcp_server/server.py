@@ -29,7 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from wazuh_mcp_server import __version__, completeness
+from wazuh_mcp_server import __version__, completeness, soc_prompts
 from wazuh_mcp_server.api.wazuh_client import WazuhClient
 from wazuh_mcp_server.api.wazuh_indexer import IndexerNotConfiguredError
 from wazuh_mcp_server.auth import create_access_token
@@ -1583,9 +1583,8 @@ async def handle_prompts_list(params: Dict[str, Any], session: MCPSession) -> Di
         },
     ]
 
-    # Simple pagination (no cursor means start from beginning)
-    # In production, implement proper cursor-based pagination
-    return {"prompts": prompts}  # No more results
+    prompts.extend(soc_prompts.prompt_entries())
+    return {"prompts": prompts}
 
 
 async def handle_prompts_get(params: Dict[str, Any], session: MCPSession) -> Dict[str, Any]:
@@ -1600,6 +1599,11 @@ async def handle_prompts_get(params: Dict[str, Any], session: MCPSession) -> Dic
         raise ValueError("Prompt name is required")
     if not isinstance(arguments, dict):
         raise ValueError("arguments must be an object")
+
+    if name in soc_prompts.PROMPTS:
+        # Only the steps whose tools this session can call (toolsets, scope, server version)
+        available = {t["name"] for t in (await handle_tools_list({}, session))["tools"]}
+        return soc_prompts.render(name, arguments, available)
 
     # Prompt templates
     prompt_templates = {
@@ -1776,6 +1780,12 @@ async def handle_resources_list(params: Dict[str, Any], session: MCPSession) -> 
             "description": "Critical vulnerabilities from Wazuh Indexer (requires 4.8.0+)",
             "mimeType": "application/json",
         },
+        {
+            "uri": soc_prompts.GUIDE_URI,
+            "name": "Analysis Rules",
+            "description": "How to read Wazuh results: evidence, missing data, severity levels, verdicts and when actions need approval",
+            "mimeType": "text/markdown",
+        },
     ]
 
     return {"resources": resources}
@@ -1801,6 +1811,9 @@ async def handle_resources_read(params: Dict[str, Any], session: MCPSession) -> 
     # Parse Wazuh resource URI
     if not uri.startswith("wazuh://"):
         raise ResourceNotFound(f"Resource not found: {uri} (expected a wazuh:// URI)")
+
+    if uri == soc_prompts.GUIDE_URI:
+        return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": soc_prompts.ANALYSIS_RULES}]}
 
     resource_path = uri[8:]  # Remove "wazuh://"
     agent_match = _AGENT_RESOURCE.match(resource_path)
@@ -1900,9 +1913,11 @@ async def handle_completion_complete(params: Dict[str, Any], session: MCPSession
         if arg_name == "incident_type":
             completions = ["malware", "intrusion", "data_breach", "ransomware", "phishing", "insider_threat"]
         elif arg_name == "time_range":
-            completions = ["1h", "6h", "24h", "7d", "30d"]
+            completions = ["1h", "6h", "12h", "24h", "7d", "30d"]
+        elif arg_name == "indicator_type":
+            completions = list(soc_prompts.INDICATOR_TYPES)
         elif arg_name == "framework":
-            completions = ["PCI-DSS", "HIPAA", "SOX", "GDPR", "NIST"]
+            completions = ["PCI-DSS", "HIPAA", "SOX", "GDPR", "NIST", "ISO27001"]
         elif arg_name == "severity_threshold":
             completions = ["low", "medium", "high", "critical"]
         elif arg_name == "agent_scope":

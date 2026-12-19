@@ -2,7 +2,7 @@
 
 ## Upgrading to the next release (unreleased)
 
-No configuration changes. A result that is missing parts now ends with a `[Result completeness: PARTIAL]` notice ([output handling](docs/api/README.md#output-handling)); a result without it is unchanged. Scripts that parse tool output should know about these value changes, each made so that missing data no longer looks like a real answer:
+No configuration changes. `prompts/list` returns five more prompts and `resources/list` one more resource (`wazuh://guide/analysis-rules`, `text/markdown`); the existing ones are unchanged. A result that is missing parts now ends with a `[Result completeness: PARTIAL]` notice ([output handling](docs/api/README.md#output-handling)); a result without it is unchanged. Scripts that parse tool output should know about these value changes, each made so that missing data no longer looks like a real answer:
 
 | Tool | Field | Before | Now |
 |------|-------|--------|-----|

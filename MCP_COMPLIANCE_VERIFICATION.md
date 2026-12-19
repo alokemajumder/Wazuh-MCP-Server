@@ -118,8 +118,8 @@ in-flight calls are not interrupted).
 | List | Count |
 |---|---|
 | Tools | 56 with a write-scoped token (42 read, 14 write); 42 with a read-only token. A clusters file adds `list_wazuh_clusters`. `WAZUH_TOOLSETS`/`WAZUH_DISABLED_TOOLS` reduce the list. |
-| Prompts | 5 |
-| Resources | 6 (`wazuh://manager/info`, `wazuh://agents/summary`, `wazuh://alerts/recent`, `wazuh://cluster/status`, `wazuh://rules/summary`, `wazuh://vulnerabilities/critical`) |
+| Prompts | 10 |
+| Resources | 7 (`wazuh://manager/info`, `wazuh://agents/summary`, `wazuh://alerts/recent`, `wazuh://cluster/status`, `wazuh://rules/summary`, `wazuh://vulnerabilities/critical`, `wazuh://guide/analysis-rules` as `text/markdown`) |
 | Resource templates | 3 (`wazuh://agents/{agent_id}/info`, `.../alerts`, `.../vulnerabilities`) |
 
 ### Tools

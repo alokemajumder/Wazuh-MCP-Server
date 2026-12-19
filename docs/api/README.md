@@ -18,6 +18,7 @@ Supported Wazuh versions: 4.8.0 – 4.14.11 and 5.0.0. Where a tool behaves diff
 | [System monitoring](system-monitoring.md) | `system` | 8 (+ `list_wazuh_clusters`) |
 | [Manager logs](log-management.md) | `system` | 2 |
 | [Active response](active-response.md) | `response` | 19 |
+| [Prompts and analysis rules](prompts.md) | (prompts) | 10 prompts, 1 guide resource |
 
 ## Tool index
 
