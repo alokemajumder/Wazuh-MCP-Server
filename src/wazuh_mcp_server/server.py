@@ -78,6 +78,8 @@ from wazuh_mcp_server.session_store import (
     create_session_store,
 )
 from wazuh_mcp_server.toolsets import tool_annotations
+from wazuh_mcp_server.vuln_intel import DISABLED_MESSAGE as VULN_INTEL_DISABLED
+from wazuh_mcp_server.vuln_intel import VulnIntel
 
 # MCP Protocol Version Support
 # This is a "dual-era" server per the 2026-07-28 spec: requests carrying modern
@@ -901,6 +903,10 @@ from wazuh_mcp_server.clusters import load_cluster_registry  # noqa: E402
 
 cluster_registry = load_cluster_registry(wazuh_client)
 
+# CISA KEV / FIRST EPSS lookups for the vulnerability tools (off unless WAZUH_VULN_INTEL=true).
+# One instance for every cluster: the feeds are global, not per Wazuh deployment.
+vuln_intel = VulnIntel.from_env()
+
 
 async def get_wazuh_client() -> WazuhClient:
     """Get the global Wazuh client instance.
@@ -1357,6 +1363,67 @@ def _compact_vulns_result(result: dict) -> dict:
     return result
 
 
+async def _add_exploit_intel(result: dict) -> dict:
+    """Add KEV / EPSS / priority to each vulnerability record or CVE group, when enabled.
+
+    Records carry the CVE in `cve` (full and compact form); group_by=cve rows in `cve` too.
+    Package and agent groups have no single CVE and are left as they are.
+    """
+    if not vuln_intel.enabled:
+        return result
+    data = result.get("data") or {}
+    rows = data.get("affected_items") or data.get("groups") or []
+    rows = [r for r in rows if isinstance(r, dict) and r.get("cve")]
+    if not rows:
+        return result
+    intel = await vuln_intel.assess_many(r["cve"] for r in rows)
+    for row in rows:
+        row["exploit_intel"] = intel.get(str(row["cve"]).strip().upper())
+    return result
+
+
+async def _vulnerability_priorities(client, agent_id: Optional[str], limit: int) -> dict:
+    """Every open CVE ranked by exploitation evidence: KEV first, then EPSS at or above the threshold."""
+    cve_groups = await client.get_vulnerability_cve_groups(agent_id=agent_id)
+    await vuln_intel.ensure_loaded()
+    counts = {"act": 0, "attend": 0, "track": 0, "unknown": 0}
+    act, attend = [], []
+    for group in cve_groups["groups"]:
+        assessment = vuln_intel.assess(group.get("cve"))
+        counts[assessment["priority"]] += 1
+        row = {**group, **assessment}
+        if assessment["priority"] == "act":
+            act.append(row)
+        elif assessment["priority"] == "attend":
+            attend.append(row)
+
+    def _epss(row: dict) -> float:
+        return (row.get("epss") or {}).get("score") or 0.0
+
+    act.sort(key=lambda r: (-(r.get("affected_agents") or 0), -_epss(r), str(r.get("cve"))))
+    attend.sort(key=lambda r: (-_epss(r), -(r.get("affected_agents") or 0), str(r.get("cve"))))
+    data = {
+        "scope": f"agent {agent_id}" if agent_id else "all agents",
+        "total_findings": cve_groups["total_findings"],
+        "distinct_cves": len(cve_groups["groups"]),
+        "cves_truncated": cve_groups["truncated"],
+        "priority_counts": counts,
+        "act": act[:limit],
+        "attend": attend[:limit],
+        "feeds": vuln_intel.status(),
+        "note": (
+            "Priority comes from exploitation evidence only (CISA KEV, FIRST EPSS), not from asset exposure "
+            "or business impact. 'unknown' means a feed was unavailable or the CVE has no EPSS score; it is "
+            "not low risk."
+        ),
+    }
+    if len(act) > limit:
+        data["act_not_listed"] = len(act) - limit
+    if len(attend) > limit:
+        data["attend_not_listed"] = len(attend) - limit
+    return {"data": data}
+
+
 # Trust-boundary guidance surfaced to the client model at initialize. Wazuh alert
 # content (full_log, srcip, rule descriptions) is attacker-controllable — anyone who can
 # emit a log line on a monitored host can plant text in it. The connected model may also
@@ -1378,7 +1445,11 @@ SERVER_INSTRUCTIONS = (
     "(failed Indexer shards, an unreadable section, a cut-off response). Report what is missing, "
     "and treat it as unknown: never as zero, clean, compliant or not isolated. Also read the "
     "sample fields: when alerts_sampled or sampled is below the total, grouping and counts cover "
-    "only that sample. Zero local sightings means not seen in this Wazuh, not known-safe."
+    "only that sample. Zero local sightings means not seen in this Wazuh, not known-safe.\n\n"
+    "VULNERABILITY PRIORITY: exploit_intel and get_vulnerability_priorities rank CVEs by "
+    "exploitation evidence (CISA KEV, FIRST EPSS), not by asset exposure or business impact. "
+    "'act' means listed in KEV; 'unknown' means a feed was unavailable or the CVE has no EPSS "
+    "score, which is not the same as low risk."
 )
 
 
@@ -1674,7 +1745,9 @@ async def handle_prompts_get(params: Dict[str, Any], session: MCPSession) -> Dic
                         f"Agent: {arguments.get('agent_id', 'all')}. "
                         f"Workflow:\n"
                         f"1. Use get_wazuh_vulnerabilities to retrieve vulnerability data\n"
-                        f"2. Use get_wazuh_critical_vulnerabilities for highest priority items\n"
+                        f"2. Use get_vulnerability_priorities to find CVEs known to be exploited (CISA KEV) "
+                        f"or likely to be (EPSS); if it reports vulnerability intelligence is off, use "
+                        f"get_wazuh_critical_vulnerabilities and say that priority rests on CVSS alone\n"
                         f"3. Use get_wazuh_vulnerability_summary for statistics\n"
                         f"4. Use perform_risk_assessment to evaluate overall risk",
                     },
@@ -1985,6 +2058,7 @@ READ_SCOPE_TOOLS = frozenset(
         "get_wazuh_vulnerabilities",
         "get_wazuh_critical_vulnerabilities",
         "get_wazuh_vulnerability_summary",
+        "get_vulnerability_priorities",
         "analyze_security_threat",
         "check_ioc_reputation",
         "search_external_context",
@@ -2129,7 +2203,7 @@ def _guard_manager_agent(agent_id: str, tool_name: str) -> None:
 
 
 async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict[str, Any]:
-    """Handle tools/list method - All 55 Wazuh Security Tools with pagination.
+    """Handle tools/list method: every enabled tool, with pagination.
     Filters tools based on session token scopes."""
     _cursor = params.get("cursor")  # Reserved for future pagination
     tools = [
@@ -2372,7 +2446,7 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                 "required": ["agent_id"],
             },
         },
-        # Vulnerability Management Tools (3 tools) - Requires Wazuh Indexer (4.8.0+)
+        # Vulnerability Management Tools (4 tools) - Requires Wazuh Indexer (4.8.0+)
         {
             "name": "get_wazuh_vulnerabilities",
             "description": "Retrieve vulnerability information from Wazuh Indexer (requires WAZUH_INDEXER_HOST configuration)",
@@ -2448,6 +2522,30 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                         "description": "Only count vulnerabilities first detected within this window",
                     },
                     "agent_id": {"type": "string", "description": "Only count vulnerabilities on this agent"},
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "get_vulnerability_priorities",
+            "description": (
+                "Rank the CVEs open in the environment by exploitation evidence: CVEs in the CISA Known "
+                "Exploited Vulnerabilities catalog (priority 'act'), then CVEs whose FIRST EPSS score is at "
+                "or above the threshold ('attend'), each with affected agents and packages. Covers every "
+                "open CVE, not a sample. Needs the Wazuh Indexer and WAZUH_VULN_INTEL=true. Priority does "
+                "not weigh asset exposure or business impact"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "Only rank CVEs open on this agent"},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 20,
+                        "description": "Maximum CVEs listed per priority band; counts cover all of them",
+                    },
                 },
                 "required": [],
             },
@@ -3068,7 +3166,7 @@ async def _tool_argument_names(tool_name: str) -> Optional[frozenset]:
 
 
 async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict[str, Any]:
-    """Handle tools/call method - All 55 Wazuh Security Tools with comprehensive validation."""
+    """Handle tools/call method: validate, authorize and run one tool."""
     tool_name = params.get("name")
     arguments = params.get("arguments", {})
 
@@ -3387,12 +3485,14 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
                 group_by=group_by,
             )
             if group_by:
+                result = await _add_exploit_intel(result)
                 _success = True
                 return _tool_result(
                     f"Vulnerabilities:\n{json.dumps(result, indent=2 if not compact else None, default=str)}"
                 )
             if compact:
                 result = _compact_vulns_result(result)
+            result = await _add_exploit_intel(result)
             result = _add_truncation_warning(result, limit)
             _success = True
             return _tool_result(render_result("Vulnerabilities", result, compact=compact))
@@ -3413,12 +3513,14 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
                 group_by=group_by,
             )
             if group_by:
+                result = await _add_exploit_intel(result)
                 _success = True
                 return _tool_result(
                     f"Critical Vulnerabilities:\n{json.dumps(result, indent=2 if not compact else None, default=str)}"
                 )
             if compact:
                 result = _compact_vulns_result(result)
+            result = await _add_exploit_intel(result)
             result = _add_truncation_warning(result, limit)
             _success = True
             return _tool_result(render_result("Critical Vulnerabilities", result, compact=compact))
@@ -3435,6 +3537,15 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             result = await wazuh_client.get_vulnerability_summary(time_range, agent_id=agent_id)
             _success = True
             return _tool_result(f"Vulnerability Summary:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_vulnerability_priorities":
+            agent_id = validate_agent_id(arguments.get("agent_id"))
+            limit = validate_limit(arguments.get("limit"), min_val=1, max_val=200, default=20, param_name="limit")
+            if not vuln_intel.enabled:
+                return _tool_error(VULN_INTEL_DISABLED)
+            result = await _vulnerability_priorities(wazuh_client, agent_id, limit)
+            _success = True
+            return _tool_result(f"Vulnerability Priorities:\n{json.dumps(result, indent=2, default=str)}")
 
         # Security Analysis Tools
         elif tool_name == "analyze_security_threat":

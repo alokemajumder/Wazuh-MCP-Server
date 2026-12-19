@@ -223,7 +223,7 @@ With `REDIS_URL` set, the server starts even if Redis is unreachable. While Redi
 How tool exposure works:
 
 - **Hidden tools** are removed from `tools/list`. A `tools/call` for one returns an `isError` result: `Tool '<name>' is disabled on this server`. Scope filtering still applies to the tools that remain.
-- **Catalogue size:** the full catalogue of 56 tools is about 33 KB of JSON and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
+- **Catalogue size:** the full catalogue of 57 tools is about 35 KB of JSON and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
 - **External traffic:** `web_search` (`search_external_context`) is the only toolset that sends data outside your network. Drop it for air-gapped deployments.
 - **Annotations and schemas:** every tool carries MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and a closed input schema (`additionalProperties: false`). Annotations are hints for clients; the server still enforces authorization by scope.
 
@@ -299,6 +299,14 @@ This server does the same when you set it up. It is off by default: without `WAZ
 | `YDC_API_KEY` | *(none)* | You.com API key for `search_external_context`. Without it, the tool stays listed and returns `enabled: false` and a message |
 | `YDC_BASE_URL` | `https://ydc-index.io` | You.com Search API base URL |
 | `YDC_VERIFY_SSL` | `true` | *Strict.* Verify the You.com TLS certificate |
+| `WAZUH_VULN_INTEL` | `false` | *Strict.* Enable [vulnerability intelligence](api/vulnerabilities.md#vulnerability-intelligence): download the CISA KEV catalog and FIRST EPSS scores and add them to the vulnerability tools. Off: the tools are unchanged and `get_vulnerability_priorities` returns an error explaining how to enable it |
+| `WAZUH_VULN_KEV_URL` | CISA feed | Where to get the KEV catalog JSON: `https://`, `http://`, `file://` or an absolute path. Default `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` |
+| `WAZUH_VULN_EPSS_URL` | FIRST daily file | Where to get the EPSS daily CSV, gzip or plain; same forms as above. Default `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` |
+| `WAZUH_VULN_INTEL_REFRESH_HOURS` | `24` | 1 to 720. How old the downloaded feeds may get before the next tool call refreshes them |
+| `WAZUH_VULN_EPSS_THRESHOLD` | `0.1` | Above 0, at most 1. EPSS score at which a CVE not in KEV is ranked `attend` |
+| `WAZUH_VULN_INTEL_VERIFY_SSL` | `true` | *Strict.* Verify the TLS certificate of the feed URLs |
+
+With `WAZUH_VULN_INTEL=true` the server downloads both feeds whole and looks CVEs up locally: no CVE id, host name or other data from your Wazuh is sent. The container needs outbound HTTPS to `www.cisa.gov` and `epss.empiricalsecurity.com` (it redirects to the dated file on the same host), or the two URLs pointed at an internal mirror or a mounted file. The feeds take about 2 MB and 3 MB to download and about 10 MB of memory once loaded.
 
 ## Docker Compose variables
 

@@ -1393,6 +1393,12 @@ class WazuhClient:
         detected_since = f"now-{time_range}" if time_range else None
         return await self._indexer_client.get_vulnerability_summary(agent_id=agent_id, detected_since=detected_since)
 
+    async def get_vulnerability_cve_groups(self, agent_id: Optional[str] = None) -> Dict[str, Any]:
+        """Every distinct CVE among open vulnerabilities, with affected agents (Indexer required)."""
+        if not self._indexer_client:
+            raise IndexerNotConfiguredError()
+        return await self._indexer_client.vulnerability_cve_groups(agent_id=agent_id)
+
     async def analyze_security_threat(self, indicator: str, indicator_type: str) -> Dict[str, Any]:
         """Analyze security threat by searching alerts for the indicator via Elasticsearch."""
         if not self._indexer_client:

@@ -1,6 +1,6 @@
 # Tool Reference
 
-Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 56 tools; a 57th, `list_wazuh_clusters`, is added only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by Wazuh MCP Server 5.2.4. The server registers 57 tools; a 58th, `list_wazuh_clusters`, is added only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
 
 Every parameter, type, default and limit on these pages is taken from the server's `tools/list` output and the handler code in `src/wazuh_mcp_server/server.py`. Example outputs were produced by running the real handlers against stubbed Wazuh Manager and Indexer responses.
 
@@ -41,6 +41,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_wazuh_vulnerabilities` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_vulnerabilities) |
 | `get_wazuh_critical_vulnerabilities` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_critical_vulnerabilities) |
 | `get_wazuh_vulnerability_summary` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_vulnerability_summary) |
+| `get_vulnerability_priorities` | read | Indexer + CISA KEV / FIRST EPSS feeds | [vulnerabilities](vulnerabilities.md#get_vulnerability_priorities) |
 | `analyze_security_threat` | read | Indexer | [security-analysis](security-analysis.md#analyze_security_threat) |
 | `check_ioc_reputation` | read | Indexer | [security-analysis](security-analysis.md#check_ioc_reputation) |
 | `perform_risk_assessment` | read | Manager + Indexer | [security-analysis](security-analysis.md#perform_risk_assessment) |

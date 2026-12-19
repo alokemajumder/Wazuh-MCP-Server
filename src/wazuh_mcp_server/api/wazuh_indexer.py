@@ -750,6 +750,81 @@ class WazuhIndexerClient:
             )
         return result
 
+    async def vulnerability_cve_groups(
+        self,
+        agent_id: Optional[str] = None,
+        page_size: int = 1000,
+        max_groups: int = 50_000,
+    ) -> Dict[str, Any]:
+        """Every distinct CVE in the vulnerability state index, with its affected agents.
+
+        Pages through a composite aggregation, so no CVE is left out the way a terms
+        aggregation's top-N leaves them out. Stops at max_groups and says so in the result
+        and the completeness notice. Agent counts are cardinality estimates (exact below 1000).
+        """
+        v5 = await self._is_v5()
+        agent_id_field = wcs.AGENT_ID if v5 else "agent.id"
+        agent_name_field = wcs.AGENT_NAME if v5 else "agent.name"
+        index = wcs.VULNERABILITY_INDEX if v5 else VULNERABILITY_INDEX
+        query = self._vulnerability_query(agent_id=agent_id, v5=v5)
+        groups: List[Dict[str, Any]] = []
+        total_findings: Optional[int] = None
+        after_key: Optional[Dict[str, Any]] = None
+        truncated = False
+        while True:
+            composite: Dict[str, Any] = {
+                "size": page_size,
+                "sources": [{"cve": {"terms": {"field": "vulnerability.id"}}}],
+            }
+            if after_key:
+                composite["after"] = after_key
+            body = {
+                "size": 0,
+                "track_total_hits": True,
+                "query": query,
+                "aggs": {
+                    "cves": {
+                        "composite": composite,
+                        "aggs": {
+                            "agents": {"cardinality": {"field": agent_id_field, "precision_threshold": 1000}},
+                            "agent_names": {"terms": {"field": agent_name_field, "size": 5}},
+                            "packages": {"terms": {"field": "package.name", "size": 3}},
+                            "severity": {"terms": {"field": "vulnerability.severity", "size": 1}},
+                            "max_score": {"max": {"field": "vulnerability.score.base"}},
+                        },
+                    }
+                },
+            }
+            resp = await self._aggregate(index, body)
+            if total_findings is None:
+                total_findings = self._total_hits(resp.get("hits", {}))
+            agg = (resp.get("aggregations") or {}).get("cves") or {}
+            buckets = agg.get("buckets") or []
+            for b in buckets:
+                score = (b.get("max_score") or {}).get("value")
+                groups.append(
+                    {
+                        "cve": (b.get("key") or {}).get("cve"),
+                        "findings": b.get("doc_count", 0),
+                        "affected_agents": (b.get("agents") or {}).get("value", 0),
+                        "agents": [x.get("key") for x in (b.get("agent_names") or {}).get("buckets", [])],
+                        "packages": [x.get("key") for x in (b.get("packages") or {}).get("buckets", [])],
+                        "severity": next((x.get("key") for x in (b.get("severity") or {}).get("buckets", [])), None),
+                        "max_score": round(score, 1) if score is not None else None,
+                    }
+                )
+            after_key = agg.get("after_key")
+            if not buckets or not after_key or len(buckets) < page_size:
+                break
+            if len(groups) >= max_groups:
+                truncated = True
+                completeness.record(
+                    f"Indexer {index}",
+                    f"stopped after {len(groups)} distinct CVEs (the limit); the rest were not ranked",
+                )
+                break
+        return {"total_findings": total_findings or 0, "groups": groups, "truncated": truncated}
+
     async def get_vulnerabilities(
         self,
         agent_id: Optional[str] = None,

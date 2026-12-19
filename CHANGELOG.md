@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SOC prompts:** `alert_triage`, `incident_response`, `brute_force_investigation`, `ioc_investigation` and `shift_handover`. Each lists only the steps whose tools the session can call (toolsets, token scope, server version), so a read-only session is never told to run a containment tool; containment is planned for human approval with its verification and undo tool. See [prompts](docs/api/prompts.md).
 - **Analysis rules resource** `wazuh://guide/analysis-rules` (Markdown): evidence, missing data, Wazuh rule levels 0–16 and 5.x severities, verdict vocabulary, and when actions need approval. The SOC prompts embed it.
 - `completion/complete` suggests `ISO27001` for `framework`, `12h` for `time_range`, and `indicator_type` values.
+- **Vulnerability intelligence** (`WAZUH_VULN_INTEL=true`, off by default). The server downloads the CISA Known Exploited Vulnerabilities catalog and the FIRST EPSS daily scores, refreshes them every 24 hours, and looks CVEs up locally, so no CVE id or other data is sent out. Feed URLs can point at an internal mirror or a local file. See [vulnerability intelligence](docs/api/vulnerabilities.md#vulnerability-intelligence).
+  - `get_wazuh_vulnerabilities` and `get_wazuh_critical_vulnerabilities` add `exploit_intel` (KEV entry, EPSS score and percentile, priority `act` / `attend` / `track` / `unknown`) to each record and `group_by: "cve"` group.
+  - New tool `get_vulnerability_priorities` ranks every open CVE in the Indexer, not a top-N sample, by KEV listing and EPSS, with affected agents and packages.
+  - A feed that cannot be downloaded leaves priorities `unknown`, never lower, and adds a completeness notice.
 - `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
 - `get_iso27001_alerts` returns `total_alerts_matching`.
 

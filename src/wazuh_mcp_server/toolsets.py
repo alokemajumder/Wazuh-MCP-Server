@@ -39,6 +39,7 @@ TOOLSETS: Dict[str, FrozenSet[str]] = {
             "get_wazuh_vulnerabilities",
             "get_wazuh_critical_vulnerabilities",
             "get_wazuh_vulnerability_summary",
+            "get_vulnerability_priorities",
         }
     ),
     "analysis": frozenset(
