@@ -14,6 +14,8 @@ Supported Wazuh versions: 4.8.0 – 4.14.11 and 5.0.0. Where a tool behaves diff
 | [Agents](agents.md) | `agents` | 7 |
 | [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 4 |
 | [Security analysis](security-analysis.md) | `analysis`, `web_search` | 6 |
+| [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 3 |
+| [Security analysis](security-analysis.md) | `analysis`, `web_search` | 7 |
 | [Compliance and reporting](compliance-reporting.md) | `compliance` | 6 |
 | [System monitoring](system-monitoring.md) | `system` | 9 (+ `list_wazuh_clusters`) |
 | [Manager logs](log-management.md) | `system` | 2 |
@@ -44,6 +46,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_vulnerability_priorities` | read | Indexer + CISA KEV / FIRST EPSS feeds | [vulnerabilities](vulnerabilities.md#get_vulnerability_priorities) |
 | `check_vulnerability_pipeline` | read | Manager + Indexer | [vulnerabilities](vulnerabilities.md#check_vulnerability_pipeline) |
 | `analyze_security_threat` | read | Indexer | [security-analysis](security-analysis.md#analyze_security_threat) |
+| `get_entity_timeline` | read | Indexer, Manager API | [security-analysis](security-analysis.md#get_entity_timeline) |
 | `check_ioc_reputation` | read | Indexer | [security-analysis](security-analysis.md#check_ioc_reputation) |
 | `perform_risk_assessment` | read | Manager + Indexer | [security-analysis](security-analysis.md#perform_risk_assessment) |
 | `get_top_security_threats` | read | Indexer | [security-analysis](security-analysis.md#get_top_security_threats) |

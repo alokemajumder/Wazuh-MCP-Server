@@ -34,6 +34,8 @@ from wazuh_mcp_server.api.wazuh_client import WazuhClient
 from wazuh_mcp_server.api.wazuh_indexer import IndexerNotConfiguredError
 from wazuh_mcp_server.auth import create_access_token
 from wazuh_mcp_server.config import WazuhConfig, get_config, validate_positive_int
+from wazuh_mcp_server.entity_timeline import build_timeline as build_entity_timeline
+from wazuh_mcp_server.entity_timeline import clean_entity
 from wazuh_mcp_server.gcf_format import render_result
 from wazuh_mcp_server.index_schema import check_index_schema
 from wazuh_mcp_server.monitoring import ACTIVE_CONNECTIONS, setup_monitoring_middleware
@@ -2040,6 +2042,9 @@ WRITE_SCOPE_TOOLS = frozenset(
     }
 )
 
+# time_range values as OpenSearch date math
+_TIMELINE_RANGES = {"1h": "1h", "6h": "6h", "12h": "12h", "24h": "24h", "1d": "24h", "7d": "7d", "30d": "30d"}
+
 # Audit logger for destructive operations
 audit_logger = logging.getLogger("wazuh_mcp_server.audit")
 
@@ -2066,6 +2071,7 @@ READ_SCOPE_TOOLS = frozenset(
         "get_vulnerability_priorities",
         "check_vulnerability_pipeline",
         "analyze_security_threat",
+        "get_entity_timeline",
         "check_ioc_reputation",
         "search_external_context",
         "perform_risk_assessment",
@@ -2567,7 +2573,51 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
             ),
             "inputSchema": {"type": "object", "properties": {}, "required": []},
         },
-        # Security Analysis Tools (7 tools)
+        # Security Analysis Tools (8 tools)
+        {
+            "name": "get_entity_timeline",
+            "description": (
+                "Timeline of one IP address, agent or user across Wazuh alerts (4.x) or findings (5.x): every field "
+                "that can hold the entity is searched. Returns first and last seen, activity over time, top rules, "
+                "levels, ATT&CK tactics, the agents, IPs and users seen with it, and the newest events in time "
+                "order with the role the entity had in each (source, destination, actor, target, agent). For an "
+                "agent, also its Manager record. Requires WAZUH_INDEXER_HOST"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "entity_type": {"type": "string", "enum": ["ip", "agent", "user"]},
+                    "value": {
+                        "type": "string",
+                        "description": "The IP address, agent id (e.g. 001) or user name",
+                    },
+                    "time_range": {
+                        "type": "string",
+                        "enum": ["1h", "6h", "12h", "24h", "7d", "30d"],
+                        "default": "24h",
+                        "description": "Window ending now. Ignored when start is given",
+                    },
+                    "start": {
+                        "type": "string",
+                        "description": "Window start, ISO 8601 or date math (e.g. 2026-12-18T09:00:00Z, now-3d)",
+                    },
+                    "end": {"type": "string", "description": "Window end (default now)"},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 500,
+                        "default": 50,
+                        "description": "Events to list (the newest); summaries cover all matches",
+                    },
+                    "case_insensitive": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Match user names regardless of case (Windows names are case-insensitive)",
+                    },
+                },
+                "required": ["entity_type", "value"],
+            },
+        },
         {
             "name": "analyze_security_threat",
             "description": "Analyze a security threat indicator by correlating it against recent Wazuh alert history",
@@ -3580,6 +3630,20 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             return _tool_result(f"Vulnerability Pipeline:\n{json.dumps(result, indent=2, default=str)}")
 
         # Security Analysis Tools
+        elif tool_name == "get_entity_timeline":
+            entity_type, value = clean_entity(arguments.get("entity_type"), arguments.get("value"))
+            start = validate_timestamp(arguments.get("start"), param_name="start")
+            end = validate_timestamp(arguments.get("end"), param_name="end") or "now"
+            if not start:
+                start = f"now-{_TIMELINE_RANGES[validate_time_range(arguments.get('time_range'))]}"
+            limit = validate_limit(arguments.get("limit"), min_val=1, max_val=500, default=50)
+            ci = validate_boolean(arguments.get("case_insensitive"), default=True, param_name="case_insensitive")
+            if getattr(wazuh_client, "_indexer_client", None) is None:
+                raise IndexerNotConfiguredError()
+            result = await build_entity_timeline(wazuh_client, entity_type, value, start, end, limit, ci)
+            _success = True
+            return _tool_result(f"Entity Timeline:\n{json.dumps(result, indent=2, default=str)}")
+
         elif tool_name == "analyze_security_threat":
             indicator_type = validate_indicator_type(arguments.get("indicator_type"))
             indicator = validate_indicator(arguments.get("indicator"), indicator_type)

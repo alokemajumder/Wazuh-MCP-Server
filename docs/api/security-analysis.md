@@ -5,13 +5,14 @@ Tools in the `analysis` toolset, plus `search_external_context`, which is in its
 | Tool | Toolset | Purpose | Data source |
 |------|---------|---------|-------------|
 | [`analyze_security_threat`](#analyze_security_threat) | `analysis` | Alerts that mention an indicator | Indexer |
+| [`get_entity_timeline`](#get_entity_timeline) | `analysis` | Everything about one IP, agent or user in time order, with summaries | Indexer (+ Manager API for agents) |
 | [`check_ioc_reputation`](#check_ioc_reputation) | `analysis` | Local sighting count and highest alert level for an indicator | Indexer |
 | [`perform_risk_assessment`](#perform_risk_assessment) | `analysis` | Weighted risk score for one agent or the environment | Manager API + Indexer |
 | [`get_top_security_threats`](#get_top_security_threats) | `analysis` | Rules ranked by severity, volume and spread | Indexer |
 | [`generate_security_report`](#generate_security_report) | `analysis` | Multi-section report for a daily, weekly, monthly or incident window | Manager API + Indexer |
 | [`search_external_context`](#search_external_context) | `web_search` | Web search results for an indicator or topic | You.com Search API |
 
-None of these tools queries an external threat-intelligence feed. `analyze_security_threat` and `check_ioc_reputation` reflect only what your own Wazuh deployment has recorded. Conventions shared by all tools are described in the [tool reference overview](README.md).
+None of these tools queries an external threat-intelligence feed. `analyze_security_threat`, `get_entity_timeline` and `check_ioc_reputation` reflect only what your own Wazuh deployment has recorded. Conventions shared by all tools are described in the [tool reference overview](README.md).
 
 ---
 
@@ -78,6 +79,116 @@ Threat Analysis:
   }
 }
 ```
+
+---
+
+## get_entity_timeline
+
+Puts everything Wazuh recorded about one IP address, agent or user in time order, with summaries over all of it, for scoping an incident or following one entity across hosts.
+
+- **Scope:** `wazuh:read`
+- **Data source:** Indexer, `wazuh-alerts-*` (4.x) or `wazuh-findings-v5*` (5.x), one search with aggregations. For an agent, also the Manager's `GET /agents` record.
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `entity_type` | string | yes | | `ip`, `agent`, `user` |
+| `value` | string | yes | | A valid IPv4/IPv6 address; a numeric agent id of up to 5 digits (`1` becomes `001`); or a user name of up to 256 printable characters |
+| `time_range` | string | no | `24h` | `1h`, `6h`, `12h`, `24h`, `7d`, `30d`. Ignored when `start` is given |
+| `start` | string | no | | ISO 8601 or date math, e.g. `2026-12-18T09:00:00Z`, `now-3d` |
+| `end` | string | no | `now` | Same formats |
+| `limit` | integer | no | 50 | 1-500: how many events to list |
+| `case_insensitive` | boolean | no | `true` | Users only: match `Administrator` and `administrator` alike |
+
+### Fields searched
+
+The entity matches when any of these fields holds it. `matched_as` in each event says which role it had there.
+
+| Entity | Wazuh 4.x | Wazuh 5.x |
+|--------|-----------|-----------|
+| ip | `data.srcip`, `data.win.eventdata.ipAddress`, `data.office365.ClientIP` (source); `data.dstip` (destination); `agent.ip` (agent) | `source.ip`, `client.ip` (source); `destination.ip`, `server.ip` (destination); `related.ip` (related); `wazuh.agent.host.ip` (agent) |
+| user | `data.srcuser`, `data.win.eventdata.subjectUserName`, `data.office365.UserId` (actor); `data.dstuser`, `data.win.eventdata.targetUserName` (target) | `user.name`, `source.user.name`, `client.user.name` (actor); `destination.user.name`, `server.user.name`, `user.target.name` (target); `related.user` (related) |
+| agent | `agent.id` | `wazuh.agent.id` |
+
+### Notes
+
+- `total_events`, `first_seen`, `last_seen`, `activity` (event counts per interval, empty intervals left out; the interval is chosen from the window to give at most 48: `5m` for 1h, `10m` for 6h, `30m` for 24h, `6h` for 7d, `1d` for 30d), `top_rules`, `levels`, `tactics` and `related` cover every match. `events` lists the newest `limit` matches, oldest first; `note` says when there were more.
+- `related` lists the agents, IPs and users seen in the same events (up to 10 each), not counting the entity itself, an agent's own address, or the `-` Windows writes for "none".
+- On 5.x, `level` is the 0-16 equivalent of the finding's severity, which is kept as `severity`. The response requests this server writes to findings streams and migrated 4.x alerts are left out.
+- For an agent, `agent` holds the Manager's record (registration date, last keep-alive, status, OS, version), or `not registered with the Manager`. If the Manager can't be read the timeline is still returned, with a completeness notice.
+- A field that no index maps (no Windows or Office 365 agents, say) matches nothing and does no harm.
+
+### Example
+
+Arguments:
+
+```json
+{"entity_type": "ip", "value": "203.0.113.7", "limit": 2}
+```
+
+Result (shortened):
+
+```text
+Entity Timeline:
+{
+  "data": {
+    "entity": {"type": "ip", "value": "203.0.113.7"},
+    "matched_fields": ["data.srcip", "data.dstip", "data.win.eventdata.ipAddress", "data.office365.ClientIP", "agent.ip"],
+    "total_events": 58,
+    "first_seen": "2026-12-19T09:58:12.000Z",
+    "last_seen": "2026-12-19T10:05:00.000Z",
+    "activity": {
+      "interval": "30m",
+      "buckets": [
+        {"start": "2026-12-19T09:30:00.000Z", "events": 22},
+        {"start": "2026-12-19T10:00:00.000Z", "events": 36}
+      ]
+    },
+    "top_rules": [
+      {"rule_id": "5763", "count": 41, "description": "sshd: brute force trying to get access to the system. Non existent user.", "level": 10},
+      {"rule_id": "5710", "count": 16, "description": "sshd: Attempt to login using a non-existent user", "level": 5},
+      {"rule_id": "5715", "count": 1, "description": "sshd: authentication success.", "level": 3}
+    ],
+    "levels": {"10": 41, "5": 16, "3": 1},
+    "tactics": {"Credential Access": 57},
+    "related": {
+      "agents": [{"value": "web01", "events": 58}],
+      "ips": [],
+      "users": [{"value": "admin", "events": 30}, {"value": "oracle", "events": 11}, {"value": "deploy", "events": 1}]
+    },
+    "events_shown": 2,
+    "events": [
+      {
+        "time": "2026-12-19T10:00:00.000+0000",
+        "matched_as": ["source"],
+        "rule": {"id": "5763", "level": 10, "description": "sshd: brute force trying to get access to the system."},
+        "agent": {"id": "001", "name": "web01"},
+        "mitre": {"tactics": ["Credential Access"], "techniques": ["T1110"]},
+        "ips": ["203.0.113.7"],
+        "users": ["admin"],
+        "log": "Dec 19 10:00:00 web01 sshd[4102]: Failed password for invalid user admin from 203.0.113.7 port 50110 ssh2",
+        "location": "/var/log/auth.log"
+      },
+      {
+        "time": "2026-12-19T10:05:00.000+0000",
+        "matched_as": ["source"],
+        "rule": {"id": "5715", "level": 3, "description": "sshd: authentication success."},
+        "agent": {"id": "001", "name": "web01"},
+        "ips": ["203.0.113.7"],
+        "users": ["deploy"],
+        "log": "Dec 19 10:05:00 web01 sshd[4121]: Accepted password for deploy from 203.0.113.7 port 50122 ssh2",
+        "location": "/var/log/auth.log"
+      }
+    ],
+    "note": "The 2 newest of 58 events are listed. Counts, activity, rules, tactics and related entities cover all of them.",
+    "window": {"start": "now-24h", "end": "now"},
+    "wazuh_major_version": 4
+  }
+}
+```
+
+Here the source that brute-forced `admin` and `oracle` then logged in as `deploy`: the success at the end is the event to act on.
 
 ---
 

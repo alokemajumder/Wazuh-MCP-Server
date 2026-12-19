@@ -46,6 +46,7 @@ TOOLSETS: Dict[str, FrozenSet[str]] = {
     "analysis": frozenset(
         {
             "analyze_security_threat",
+            "get_entity_timeline",
             "check_ioc_reputation",
             "perform_risk_assessment",
             "get_top_security_threats",
