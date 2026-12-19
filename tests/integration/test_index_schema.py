@@ -21,6 +21,25 @@ from wazuh_mcp_server.auth import AuthToken  # noqa: E402
 from wazuh_mcp_server.clusters import ClusterRegistry  # noqa: E402
 
 
+class TestTemplateCovers:
+    @pytest.mark.parametrize(
+        "template,field,covered",
+        [
+            ({"path_match": "destination.ip"}, "destination.ip", True),
+            ({"path_match": "wazuh.rule.*"}, "wazuh.rule.tags", True),
+            ({"path_match": ["a.b", "source.*"]}, "source.ip", True),
+            ({"match": "ip"}, "source.ip", True),
+            ({"path_match": "source.*", "path_unmatch": "source.ip"}, "source.ip", False),
+            ({"match": "*", "unmatch": "ip"}, "source.ip", False),
+            ({"match_mapping_type": "string"}, "data.srcip", False),  # 4.x string_as_keyword
+            ({"path_match": "destination.ip"}, "destination.port", False),
+            ({"path_match": "a.b+c"}, "a.bbc", False),  # only * is a wildcard
+        ],
+    )
+    def test_template_covers(self, template, field, covered):
+        assert wazuh_indexer.template_covers([template], field) is covered
+
+
 class TestQueryFields:
     def test_query_clauses_and_aggregations(self):
         body = {
@@ -79,9 +98,13 @@ def _caps(indices, fields):
     return {"indices": indices, "fields": fields}
 
 
-def _indexer(search_response, caps_response, calls):
+def _indexer(search_response, caps_response, calls, mappings=None, major=4):
     def handler(request):
         calls.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/_mapping"):
+            if isinstance(mappings, int):
+                return httpx.Response(mappings)
+            return httpx.Response(200, json=mappings or {})
         if request.url.path.endswith("/_field_caps"):
             if isinstance(caps_response, int):
                 return httpx.Response(caps_response)
@@ -91,7 +114,7 @@ def _indexer(search_response, caps_response, calls):
     indexer = WazuhIndexerClient(host="indexer.test", use_ssl=False)
     indexer.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     indexer._initialized = True
-    indexer.api_major_version = 4
+    indexer.api_major_version = major
     return indexer
 
 
@@ -144,6 +167,47 @@ class TestEmptyResultGuard:
         assert issues[0]["reason"] == "no index matches this pattern, so there was nothing to search"
 
     @pytest.mark.asyncio
+    async def test_field_a_dynamic_template_maps_is_not_a_problem(self):
+        # Wazuh 5.x: destination.ip appears in the mapping only once a finding carries it
+        calls = []
+        mappings = {
+            ".ds-wazuh-findings-v5-x-000001": {
+                "mappings": {"dynamic_templates": [{"wcs_dst": {"path_match": "destination.ip", "mapping": {}}}]}
+            }
+        }
+        indexer = _indexer(EMPTY, _caps([".ds-wazuh-findings-v5-x-000001"], {}), calls, mappings, major=5)
+        token = completeness.begin()
+        try:
+            await indexer._execute_search("wazuh-findings-v5*", {"term": {"destination.ip": "10.0.0.1"}})
+            assert completeness.issues() == []
+        finally:
+            completeness.end(token)
+        assert calls[-1][2]["filter_path"] == "*.mappings.dynamic_templates"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("major,expect_notice", [(5, False), (4, True)])
+    async def test_unreadable_mappings_fall_back_by_version(self, major, expect_notice):
+        indexer = _indexer(EMPTY, _caps(["a"], {}), [], mappings=403, major=major)
+        token = completeness.begin()
+        try:
+            await indexer._execute_search("p*", {"term": {"destination.ip": "10.0.0.1"}})
+            assert bool(completeness.issues()) is expect_notice
+        finally:
+            completeness.end(token)
+
+    @pytest.mark.asyncio
+    async def test_search_without_fields_still_detects_no_index(self):
+        calls = []
+        indexer = _indexer(EMPTY, _caps([], {}), calls)
+        token = completeness.begin()
+        try:
+            await indexer._execute_search("wazuh-nope-*", {"match_all": {}})
+            assert completeness.issues()[0]["reason"].startswith("no index matches")
+        finally:
+            completeness.end(token)
+        assert [c for c in calls if c[1].endswith("/_field_caps")][0][2]["fields"] == "_id"
+
+    @pytest.mark.asyncio
     async def test_non_empty_result_is_not_checked(self):
         calls = []
         result, issues = await _search(_indexer(ONE, _caps([], {}), calls), agent_id="001")
@@ -168,8 +232,15 @@ class TestEmptyResultGuard:
 
 
 class _FakeIndexer:
-    def __init__(self, answers):
+    def __init__(self, answers, templates=None):
         self.answers = answers
+        self.templates = templates or {}
+        self.template_calls = []
+
+    async def dynamic_templates(self, index):
+        self.template_calls.append(index)
+        value = self.templates.get(index, {})
+        return value
 
     async def field_caps(self, index, fields):
         answer = self.answers.get(index, ([], {}))
@@ -218,6 +289,42 @@ class TestCheckIndexSchema:
         assert by_family["active responses"]["status"] == "absent"
         assert by_family["findings"]["status"] == "ok"
         assert data["verdict"] == "problems"  # the SCA index only; the active-response one is optional
+
+    @pytest.mark.asyncio
+    async def test_v5_fields_not_seen_yet(self):
+        answers = {index: (["x"], {f: _kw() for f in fields}) for _, index, _, fields in index_schema.FAMILIES_V5}
+        findings_fields = dict(answers[wcs.FINDINGS_INDEX][1])
+        del findings_fields["destination.ip"]  # no finding has had one yet
+        del findings_fields["wazuh.rule.tags"]
+        answers[wcs.FINDINGS_INDEX] = (["x"], findings_fields)
+        templates = {
+            wcs.FINDINGS_INDEX: {
+                "x": [
+                    {"path_match": "destination.ip"},
+                    {"path_match": "wazuh.rule.*"},
+                    {"match_mapping_type": "string"},
+                ]
+            }
+        }
+        fake = _FakeIndexer(answers, templates)
+        data = (await index_schema.check_index_schema(fake, v5=True))["data"]
+        findings = data["families"][0]
+        assert data["verdict"] == "ok" and findings["status"] == "ok"
+        assert {r["field"]: r["status"] for r in findings["fields"]} == {
+            "destination.ip": "not_seen_yet",
+            "wazuh.rule.tags": "not_seen_yet",
+        }
+        assert fake.template_calls == [wcs.FINDINGS_INDEX]  # only the family with a gap
+
+    @pytest.mark.asyncio
+    async def test_v5_unreadable_templates_are_assumed(self):
+        answers = {index: (["x"], {f: _kw() for f in fields}) for _, index, _, fields in index_schema.FAMILIES_V5}
+        answers[wcs.SCA_INDEX] = (["x"], {})
+        fake = _FakeIndexer(answers, {wcs.SCA_INDEX: None})
+        data = (await index_schema.check_index_schema(fake, v5=True))["data"]
+        sca = next(f for f in data["families"] if f["family"] == "sca")
+        assert sca["status"] == "ok" and sca["templates_read"] is False
+        assert {r["status"] for r in sca["fields"]} == {"not_seen_yet"}
 
     @pytest.mark.asyncio
     async def test_unknown_when_field_caps_unavailable(self):

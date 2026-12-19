@@ -13,7 +13,7 @@ WazuhIndexerClient._note_unmapped), so a tool result names an unmapped field its
 from typing import Any, Dict, List, Tuple
 
 from wazuh_mcp_server.api import wcs
-from wazuh_mcp_server.api.wazuh_indexer import ALERTS_INDEX, VULNERABILITY_INDEX
+from wazuh_mcp_server.api.wazuh_indexer import ALERTS_INDEX, VULNERABILITY_INDEX, classify_field
 
 FILTER, AGGREGATE = "filter", "aggregate"
 
@@ -103,21 +103,26 @@ FAMILIES_V5: List[Tuple[str, str, bool, Dict[str, str]]] = [
 ]
 
 
-def _field_report(name: str, use: str, indices: List[str], caps: Dict[str, Any]) -> Dict[str, Any]:
-    types = caps.get(name) or {}
-    mapped = {t: c for t, c in types.items() if t != "unmapped"}
+def _field_report(
+    name: str, use: str, indices: List[str], caps: Dict[str, Any], templates, assume_templated: bool
+) -> Dict[str, Any]:
+    mapped, missing, uncovered = classify_field(name, indices, caps, templates, assume_templated)
     row: Dict[str, Any] = {"field": name, "used_for": use, "types": sorted(mapped)}
-    if not mapped:
+    if not mapped and len(uncovered) == len(indices):
         row.update(status="missing", detail="not mapped in any matching index: filters on it match nothing")
         return row
-    missing = len(((types.get("unmapped") or {}).get("indices")) or [])
     if len(mapped) > 1:
         row.update(
             status="conflict",
             detail=f"mapped as {', '.join(sorted(mapped))} in different indices; queries treat them differently",
         )
-    elif missing:
-        row.update(status="partial", detail=f"missing from {missing} of {len(indices)} indices")
+    elif uncovered:
+        row.update(status="partial", detail=f"missing from {len(uncovered)} of {len(indices)} indices")
+    elif not mapped:
+        row.update(
+            status="not_seen_yet",
+            detail="no document has this field yet; the index template maps it when one does",
+        )
     elif use == AGGREGATE and not all((c or {}).get("aggregatable", True) for c in mapped.values()):
         row.update(status="not_aggregatable", detail="mapped, but aggregations on it fail (a text field)")
     else:
@@ -156,11 +161,17 @@ async def check_index_schema(indexer, v5: bool) -> Dict[str, Any]:
             problems += 1 if required else 0
             reports.append(report)
             continue
-        rows = [_field_report(f, use, indices, caps) for f, use in fields.items()]
-        bad = [r for r in rows if r["status"] != "ok"]
+        templates = None
+        if any(classify_field(f, indices, caps, None, False)[2] for f in fields):
+            templates = await indexer.dynamic_templates(index)  # only when some index lacks a field
+        rows = [_field_report(f, use, indices, caps, templates, v5) for f, use in fields.items()]
+        listed = [r for r in rows if r["status"] != "ok"]
+        bad = [r for r in listed if r["status"] != "not_seen_yet"]
         report["status"] = "ok" if not bad else "problems"
-        report["fields"] = bad if bad else []
-        report["fields_ok"] = len(rows) - len(bad)
+        report["fields"] = listed
+        report["fields_ok"] = len(rows) - len(listed)
+        if templates is None and any(classify_field(f, indices, caps, None, False)[2] for f in fields):
+            report["templates_read"] = False
         problems += len(bad)
         reports.append(report)
     verdict = "problems" if problems else ("unknown" if unknown else "ok")
@@ -170,8 +181,9 @@ async def check_index_schema(indexer, v5: bool) -> Dict[str, Any]:
             "wazuh_major_version": 5 if v5 else 4,
             "families": reports,
             "note": (
-                "Only fields with a problem are listed per family. 'missing' and 'partial' fields make filters and "
-                "aggregations on them return nothing or too little without an error."
+                "Only fields that are not plainly mapped are listed. 'missing' and 'partial' fields make filters and "
+                "aggregations on them return nothing or too little without an error; 'not_seen_yet' fields are "
+                "fine (the index maps them when a document first has one)."
             ),
         }
     }

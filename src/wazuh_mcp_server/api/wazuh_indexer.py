@@ -68,6 +68,59 @@ def query_fields(body: Any) -> Set[str]:
     return {f for f in found if f and not f.startswith("_") and "*" not in f and "^" not in f}
 
 
+def _simple_match(pattern: str, value: str) -> bool:
+    """OpenSearch's simple wildcard match (only * is special), as dynamic templates use it."""
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), value) is not None
+
+
+def _as_patterns(value: Any) -> List[str]:
+    if isinstance(value, str):
+        return [value]
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def template_covers(templates: List[Dict[str, Any]], field: str) -> bool:
+    """Whether a dynamic template of an index maps `field` by its path or name when it first arrives.
+
+    Templates that select only by JSON type (4.x's string_as_keyword) are not counted: they say
+    nothing about which fields the index is meant to have.
+    """
+    leaf = field.rsplit(".", 1)[-1]
+    for template in templates:
+        paths, names = _as_patterns(template.get("path_match")), _as_patterns(template.get("match"))
+        if not (any(_simple_match(p, field) for p in paths) or any(_simple_match(n, leaf) for n in names)):
+            continue
+        if any(_simple_match(p, field) for p in _as_patterns(template.get("path_unmatch"))):
+            continue
+        if any(_simple_match(n, leaf) for n in _as_patterns(template.get("unmatch"))):
+            continue
+        return True
+    return False
+
+
+def classify_field(
+    name: str,
+    indices: List[str],
+    caps: Dict[str, Any],
+    templates: Optional[Dict[str, List[Dict[str, Any]]]],
+    assume_templated: bool,
+) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """(mapped types, indices without the field, those of them no dynamic template would map it in).
+
+    An index whose dynamic templates map the field when a document first carries it (every
+    Wazuh 5.x index) only means no document has had the field yet: searches are still right.
+    `templates` is None when the mappings could not be read; `assume_templated` decides then.
+    """
+    types = caps.get(name) or {}
+    mapped = {t: c for t, c in types.items() if t != "unmapped"}
+    missing = list((types.get("unmapped") or {}).get("indices") or []) if mapped else list(indices)
+    if templates is None:
+        uncovered = [] if assume_templated else missing
+    else:
+        uncovered = [i for i in missing if not template_covers(templates.get(i) or [], name)]
+    return mapped, missing, uncovered
+
+
 def _result_is_empty(data: Any) -> bool:
     """True when a search matched nothing, or one of its top-level aggregations came back empty."""
     if not isinstance(data, dict):
@@ -150,6 +203,8 @@ class WazuhIndexerClient:
         self._layout_major: Optional[int] = None  # from the indices, while the Manager can't say
         # index pattern -> (fetched at, indices, {field: capabilities}) from _field_caps
         self._field_caps_cache: Dict[str, Tuple[float, List[str], Dict[str, Any]]] = {}
+        # index pattern -> (fetched at, {index: dynamic templates} or None when unreadable)
+        self._templates_cache: Dict[str, Tuple[float, Optional[Dict[str, List[Dict[str, Any]]]]]] = {}
 
     def set_version_resolver(self, resolver: Callable[[], Awaitable[Optional[int]]]) -> None:
         """Install the coroutine that returns the Wazuh major version before each query."""
@@ -266,7 +321,8 @@ class WazuhIndexerClient:
         response = await self.client.get(
             f"{self.base_url}/{self._qualified(index)}/_field_caps",
             params={
-                "fields": ",".join(sorted(wanted)),
+                # An empty list is a 400; _id still lists the matching indices
+                "fields": ",".join(sorted(wanted)) or "_id",
                 "include_unmapped": "true",
                 "ignore_unavailable": "true",
                 "allow_no_indices": "true",
@@ -283,25 +339,60 @@ class WazuhIndexerClient:
         self._field_caps_cache[index] = (now, list(data["indices"]), caps)
         return list(data["indices"]), caps
 
+    async def dynamic_templates(self, index: str) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+        """The dynamic templates of each index matching `index`, cached; None if unreadable.
+
+        Reading mappings needs indices:admin/mappings/get, which the built-in readall role lacks.
+        """
+        now = time.monotonic()
+        cached = self._templates_cache.get(index)
+        if cached and now - cached[0] < FIELD_CAPS_TTL_SECONDS:
+            return cached[1]
+        await self._ensure_initialized()
+        result: Optional[Dict[str, List[Dict[str, Any]]]] = None
+        try:
+            response = await self.client.get(
+                f"{self.base_url}/{self._qualified(index)}/_mapping",
+                params={
+                    "filter_path": "*.mappings.dynamic_templates",
+                    "ignore_unavailable": "true",
+                    "allow_no_indices": "true",
+                },
+            )
+            if response.status_code == 200 and isinstance(response.json(), dict):
+                result = {}
+                for name, body in response.json().items():
+                    entries = ((body or {}).get("mappings") or {}).get("dynamic_templates") or []
+                    result[name] = [next(iter(e.values())) for e in entries if isinstance(e, dict) and len(e) == 1]
+        except (httpx.HTTPError, ValueError):
+            result = None
+        self._templates_cache[index] = (now, result)
+        return result
+
     @staticmethod
-    def unmapped_problems(fields: Set[str], indices: List[str], caps: Dict[str, Any]) -> List[str]:
-        """Plain-language problems for fields missing from all or some of `indices`."""
+    def unmapped_problems(
+        fields: Set[str],
+        indices: List[str],
+        caps: Dict[str, Any],
+        templates: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        assume_templated: bool = False,
+    ) -> List[str]:
+        """Plain-language problems for fields that indices lack and will not map when data arrives."""
         problems = []
         for name in sorted(fields):
-            types = caps.get(name) or {}
-            mapped = {t: c for t, c in types.items() if t != "unmapped"}
-            if not mapped:
+            mapped, _, uncovered = classify_field(name, indices, caps, templates, assume_templated)
+            if not uncovered:
+                continue
+            if not mapped and len(uncovered) == len(indices):
                 problems.append(
                     f"field {name} is not mapped in any of the {len(indices)} matching indices, so a filter or "
                     "aggregation on it matches nothing"
                 )
-            elif "unmapped" in types:
-                missing = len((types["unmapped"] or {}).get("indices") or [])
-                if missing:
-                    problems.append(
-                        f"field {name} is missing from {missing} of the {len(indices)} matching indices, which "
-                        "cannot match a filter on it"
-                    )
+            else:
+                problems.append(
+                    f"field {name} is missing from {len(uncovered)} of the {len(indices)} matching indices, which "
+                    "cannot match a filter on it"
+                )
         return problems
 
     async def _note_unmapped(self, index: str, body: Dict[str, Any], data: Any) -> None:
@@ -321,7 +412,11 @@ class WazuhIndexerClient:
             if not indices:
                 completeness.record(f"Indexer {index}", "no index matches this pattern, so there was nothing to search")
                 return
-            for problem in self.unmapped_problems(fields, indices, caps):
+            v5 = await self._is_v5()
+            if not self.unmapped_problems(fields, indices, caps, None, assume_templated=False):
+                return  # every field is mapped wherever it is needed
+            templates = await self.dynamic_templates(index)
+            for problem in self.unmapped_problems(fields, indices, caps, templates, assume_templated=v5):
                 completeness.record(f"Indexer {index}", problem)
         except Exception as e:  # a diagnostic must not fail the search it explains
             logger.debug(f"Field mapping check on {index} skipped: {e}")

@@ -344,7 +344,7 @@ Connection Validation:
 Checks that the Wazuh Indexer maps the fields the tools rely on. OpenSearch answers a filter or aggregation on a field an index does not map with zero hits or no buckets, not an error, so a renamed template, a custom index pattern, a partial upgrade or a mapping conflict makes tools report "nothing found" for data that exists.
 
 - **Scope:** `wazuh:read`
-- **Data source:** Indexer, `GET <pattern>/_field_caps?include_unmapped=true` for each index family. The Indexer account needs `indices:data/read/field_caps`, which the `read` action group includes.
+- **Data source:** Indexer, `GET <pattern>/_field_caps?include_unmapped=true` for each index family. The Indexer account needs `indices:data/read/field_caps`, which the `read` action group includes. When a field is missing from some index, it also reads that index's dynamic templates (`GET <pattern>/_mapping`, `indices:admin/mappings/get`); without that permission (the built-in `readall` role lacks it) it assumes Wazuh's own templates: dynamic on 5.x, explicit on 4.x.
 - **Parameters:** none. Without `WAZUH_INDEXER_HOST` it returns an `isError` result.
 
 ### Families checked
@@ -367,10 +367,11 @@ For each family it checks the fields the tools filter or aggregate on, for examp
 | `partial` | Missing from some of the matching indices, which cannot match it (common after an upgrade that added the field) |
 | `conflict` | Mapped with different types in different indices, which queries treat differently |
 | `not_aggregatable` | Mapped as a text field where the tools aggregate on it |
+| `not_seen_yet` | Not mapped yet, but the index's dynamic templates map it when the first document with it arrives. Wazuh 5.x indices work this way, so a quiet field (no finding has had a `destination.ip` yet) is normal and not counted as a problem |
 
-Only fields with a problem are listed; `fields_ok` counts the others. A family with no matching index is `missing` (or `absent` for the active-response index, which exists only after the first 5.x active response). The `verdict` is `ok`, `problems`, or `unknown` when the Indexer did not answer `_field_caps`.
+Fields that are not plainly mapped are listed; `fields_ok` counts the others. `templates_read: false` on a family means its dynamic templates could not be read. A family with no matching index is `missing` (or `absent` for the active-response index, which exists only after the first 5.x active response). The `verdict` is `ok`, `problems`, or `unknown` when the Indexer did not answer `_field_caps`.
 
-Every search also runs this check on its own fields when its result comes back empty, and adds a [completeness notice](README.md#output-handling) naming the unmapped field.
+Every search also runs this check on its own fields when its result comes back empty, and adds a [completeness notice](README.md#output-handling) naming the unmapped field. A field the index templates would map (`not_seen_yet`) gives no notice: the empty result is then accurate.
 
 ### Example
 
@@ -395,7 +396,7 @@ Index Schema:
       },
       {"family": "vulnerabilities", "index": "wazuh-states-vulnerabilities-*", "matching_indices": 1, "status": "ok", "fields": [], "fields_ok": 7}
     ],
-    "note": "Only fields with a problem are listed per family. 'missing' and 'partial' fields make filters and aggregations on them return nothing or too little without an error."
+    "note": "Only fields that are not plainly mapped are listed. 'missing' and 'partial' fields make filters and aggregations on them return nothing or too little without an error; 'not_seen_yet' fields are fine (the index maps them when a document first has one)."
   }
 }
 ```
