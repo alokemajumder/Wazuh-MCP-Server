@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from wazuh_mcp_server import completeness
 from wazuh_mcp_server.api import wcs
 from wazuh_mcp_server.api.wazuh_indexer import IndexerNotConfiguredError, WazuhIndexerClient
 from wazuh_mcp_server.config import TLS_FAILURE_HINT, WazuhConfig, env_bool, tls_verify
@@ -566,6 +567,7 @@ class WazuhClient:
             if current_time - cached_time < self._cache_ttl:
                 record_cache_access("wazuh_api", hit=True)
                 self._cache.move_to_end(cache_key)  # LRU: mark as recently used
+                self._note_failed_items(endpoint, cached_data)
                 return cached_data
 
         record_cache_access("wazuh_api", hit=False)
@@ -869,7 +871,40 @@ class WazuhClient:
                 # Non-idempotent: circuit breaker only, no retry
                 return await self._request_no_retry(method, endpoint, **kwargs)
             # Idempotent (GET, POST for auth): retry + circuit breaker
-            return await self._request_with_resilience(method, endpoint, **kwargs)
+            result = await self._request_with_resilience(method, endpoint, **kwargs)
+            if method.upper() == "GET":
+                self._note_failed_items(endpoint, result)
+            return result
+
+    @staticmethod
+    def _note_failed_items(endpoint: str, result: Any) -> None:
+        """Record a GET the Manager API answered only in part.
+
+        The API answers HTTP 200 with the items it could read in affected_items and the rest in
+        failed_items (an unreachable cluster node, an agent it could not query). Writes are left
+        out: the active-response tools already report their own failed agents.
+        """
+        data = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(data, dict):
+            return
+        failed = data.get("total_failed_items") or 0
+        if not isinstance(failed, int) or failed <= 0:
+            return
+        messages = []
+        for item in data.get("failed_items") or []:
+            if not isinstance(item, dict):
+                continue
+            error = item.get("error") or {}
+            message = error.get("message") if isinstance(error, dict) else str(error)
+            ids = item.get("id") or []
+            if not isinstance(ids, list):
+                ids = [ids]
+            ids_text = ", ".join(str(i) for i in ids[:5]) + (", ..." if len(ids) > 5 else "") if ids else ""
+            messages.append(f"{message or 'unknown error'}" + (f" (ids: {ids_text})" if ids_text else ""))
+        completeness.record(
+            f"Wazuh API {endpoint}",
+            f"{failed} item(s) could not be read" + (f": {'; '.join(messages[:3])}" if messages else ""),
+        )
 
     @RetryConfig.WAZUH_API_RETRY
     async def _request_with_resilience(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
@@ -1314,8 +1349,11 @@ class WazuhClient:
             try:
                 group_config = await self._request("GET", f"/groups/{group_name}/configuration")
                 config_data["group_configuration"] = group_config.get("data", {}).get("affected_items", [])
-            except Exception:
-                config_data["group_configuration"] = []
+            except Exception as e:
+                # Not [], which reads as "the group has no configuration"
+                config_data["group_configuration"] = None
+                config_data["group_configuration_error"] = str(e)
+                completeness.record(f"group {group_name} configuration", f"could not be read: {e}")
         return {"data": config_data}
 
     async def get_critical_vulnerabilities(self, limit: int, **params) -> Dict[str, Any]:
@@ -1471,9 +1509,21 @@ class WazuhClient:
                 }
             )
 
+        # A factor that could not be assessed adds nothing to the score, so a failed query would
+        # otherwise read as "no risk from it". List them in the result and the completeness notice.
+        not_assessed: List[Dict[str, str]] = []
+
+        def _skip(factor: str, reason: str) -> None:
+            not_assessed.append({"factor": factor, "reason": reason})
+            completeness.record(f"risk_assessment.{factor}", f"not assessed: {reason}")
+
+        no_indexer = "the Wazuh Indexer is not configured (WAZUH_INDEXER_HOST)"
+
         # Vulnerability risk
         vuln_data: Dict[str, Any] = {}
-        if self._indexer_client:
+        if not self._indexer_client:
+            _skip("vulnerabilities", no_indexer)
+        else:
             try:
                 vuln_summary = await self._indexer_client.get_vulnerability_summary(agent_id=agent_id)
                 vuln_data = vuln_summary.get("data", {})
@@ -1485,12 +1535,14 @@ class WazuhClient:
                     )
                 if high > 0:
                     risk_factors.append({"factor": "high_vulnerabilities", "count": high, "severity": "high"})
-            except Exception:
-                pass
+            except Exception as e:
+                _skip("vulnerabilities", f"the vulnerability query failed: {e}")
 
         # Alert severity risk — count high-level alerts in last 24h
         alert_summary: Dict[str, int] = {}
-        if self._indexer_client:
+        if not self._indexer_client:
+            _skip("alerts", no_indexer)
+        else:
             try:
                 start = self._time_range_to_start("24h")
                 result = await self._indexer_client.get_alerts(
@@ -1514,14 +1566,16 @@ class WazuhClient:
                             "severity": "medium",
                         }
                     )
-            except Exception:
-                pass
+            except Exception as e:
+                _skip("alerts", f"the alert query failed: {e}")
 
         # SCA compliance risk — sample first active agent
         sca_score: Optional[int] = None
         try:
             active_agents = [a for a in items if a.get("status") == "active"]
-            if active_agents:
+            if not active_agents:
+                _skip("sca_compliance", "no active agent to read SCA results from")
+            else:
                 sca = await self._sca_policies(active_agents[0].get("id"))
                 sca_items = sca.get("data", {}).get("affected_items", [])
                 if sca_items:
@@ -1544,8 +1598,8 @@ class WazuhClient:
                                     "severity": "medium",
                                 }
                             )
-        except Exception:
-            pass
+        except Exception as e:
+            _skip("sca_compliance", f"the SCA query failed: {e}")
 
         # Calculate weighted risk score (0-100)
         score = 0
@@ -1574,6 +1628,8 @@ class WazuhClient:
                 "vulnerability_summary": vuln_data if vuln_data else None,
                 "alert_summary": alert_summary if alert_summary else None,
                 "sca_average_score": sca_score,
+                # The score covers only the factors that were assessed
+                "factors_not_assessed": not_assessed,
             }
         }
 
@@ -1690,14 +1746,27 @@ class WazuhClient:
             "sections": {},
         }
 
+        def _missing(section: str, reason: str) -> None:
+            completeness.record(f"security_report.{section}", reason)
+
+        no_indexer = "not included: the Wazuh Indexer is not configured (WAZUH_INDEXER_HOST)"
+
         # Section 1: Agent status (all report types)
         try:
-            agents = await self._request("GET", "/agents", params={"limit": 500})
-            items = agents.get("data", {}).get("affected_items", [])
+            agents = await self._request("GET", "/agents", params={"limit": 500, "select": "id,status"})
+            agents_data = agents.get("data", {})
+            items = agents_data.get("affected_items", [])
+            total = agents_data.get("total_affected_items", len(items))
             active = sum(1 for a in items if a.get("status") == "active")
-            report["sections"]["agents"] = {"total": len(items), "active": active, "disconnected": len(items) - active}
+            agents_section: Dict[str, Any] = {"total": total, "active": active, "disconnected": len(items) - active}
+            if total > len(items):
+                # Status counts cover the first page only; the total is the API's own count
+                agents_section["status_counted_for"] = len(items)
+                _missing("agents", f"active/disconnected counted for {len(items)} of {total} agents")
+            report["sections"]["agents"] = agents_section
         except Exception as e:
             report["sections"]["agents"] = {"error": str(e)}
+            _missing("agents", f"failed: {e}")
 
         # Section 2: Manager info (all report types)
         try:
@@ -1710,9 +1779,13 @@ class WazuhClient:
             }
         except Exception as e:
             report["sections"]["manager"] = {"error": str(e)}
+            _missing("manager", f"failed: {e}")
 
         # Section 3: Alert summary (all report types)
-        if self._indexer_client:
+        if not self._indexer_client:
+            for section in ("alerts", "vulnerabilities", "top_threats"):
+                _missing(section, no_indexer)
+        else:
             try:
                 start = self._time_range_to_start(tr)
                 alerts_result = await self._indexer_client.get_alerts(limit=500, timestamp_start=start)
@@ -1734,6 +1807,7 @@ class WazuhClient:
                 }
             except Exception as e:
                 report["sections"]["alerts"] = {"error": str(e)}
+                _missing("alerts", f"failed: {e}")
 
         # Section 4: Vulnerability summary (all report types)
         if self._indexer_client:
@@ -1742,14 +1816,17 @@ class WazuhClient:
                 report["sections"]["vulnerabilities"] = vuln_summary.get("data", {})
             except Exception as e:
                 report["sections"]["vulnerabilities"] = {"error": str(e)}
+                _missing("vulnerabilities", f"failed: {e}")
 
         # Section 5: Top threats (daily, weekly, monthly, incident)
         if self._indexer_client:
             try:
                 threats = await self.get_top_security_threats(limit=5, time_range=tr)
                 report["sections"]["top_threats"] = threats.get("data", {}).get("threats", [])
-            except Exception:
-                report["sections"]["top_threats"] = []
+            except Exception as e:
+                # Not [], which reads as "no threats"
+                report["sections"]["top_threats"] = {"error": str(e)}
+                _missing("top_threats", f"failed: {e}")
 
         # Section 6: SCA compliance summary (weekly, monthly)
         if report_type in ("weekly", "monthly"):
@@ -1764,13 +1841,15 @@ class WazuhClient:
                         sca = await self._sca_policies(ag.get("id"))
                         sca_items = sca.get("data", {}).get("affected_items", [])
                         scores = [p.get("score", 0) for p in sca_items if isinstance(p.get("score"), (int, float))]
-                        avg = int(sum(scores) / len(scores)) if scores else 0
+                        # None, not 0: an agent with no SCA results has no score, not the worst one
+                        avg = int(sum(scores) / len(scores)) if scores else None
                         sca_scores.append({"agent_id": ag.get("id"), "agent_name": ag.get("name"), "avg_score": avg})
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        _missing("compliance_summary", f"SCA results for agent {ag.get('id')} failed: {e}")
                 report["sections"]["compliance_summary"] = {"agents_sampled": len(sca_scores), "scores": sca_scores}
-            except Exception:
-                pass
+            except Exception as e:
+                report["sections"]["compliance_summary"] = {"error": str(e)}
+                _missing("compliance_summary", f"failed: {e}")
 
         # Section 7: Recommendations (when include_recommendations=True)
         if include_recommendations:
@@ -1802,7 +1881,16 @@ class WazuhClient:
                         "action": f"Investigate {disconnected_count} disconnected agents",
                     }
                 )
-            if not recommendations:
+            if not recommendations and completeness.issues():
+                # "No critical issues" would be a claim about sections that were never read
+                recommendations.append(
+                    {
+                        "priority": "info",
+                        "action": "No critical issues in the sections that were read; some sections are "
+                        "missing or partial, so this is not an all-clear.",
+                    }
+                )
+            elif not recommendations:
                 recommendations.append(
                     {"priority": "info", "action": "No critical issues detected. Maintain monitoring."}
                 )
@@ -1852,8 +1940,9 @@ class WazuhClient:
                         "sca_items": sca.get("data", {}).get("affected_items", []),
                     }
                 )
-            except Exception:
+            except Exception as e:
                 agent_sca_data.append({"agent_id": aid, "agent_name": agent.get("name"), "sca_items": []})
+                completeness.record(f"agent {aid} SCA results", f"could not be read, so the agent is left out: {e}")
 
         return self._format_compliance_result(framework, keywords, agent_sca_data)
 
@@ -2005,10 +2094,11 @@ class WazuhClient:
         """Return an ISO 27001:2022 compliance dashboard aggregated from Wazuh data."""
 
         # --- gather raw data concurrently ---
-        async def _safe(coro, default):
+        async def _safe(coro, default, source):
             try:
                 return await coro
-            except Exception:
+            except Exception as e:
+                completeness.record(f"iso27001_dashboard.{source}", f"could not be read: {e}")
                 return default
 
         # With agent_id every data source is scoped to that agent (whatever its status);
@@ -2029,13 +2119,19 @@ class WazuhClient:
         stats_coro = self.get_log_collector_stats()
 
         agents_res, alerts_res, stats_res = await asyncio.gather(
-            _safe(agents_coro, {}),
-            _safe(alerts_coro, {}),
-            _safe(stats_coro, {}),
+            _safe(agents_coro, {}, "agents"),
+            _safe(alerts_coro, {}, "alerts"),
+            _safe(stats_coro, {}, "log_collector_stats"),
         )
 
         agents = agents_res.get("data", {}).get("affected_items", [])
-        alerts = alerts_res.get("data", {}).get("affected_items", [])
+        alerts, alerts_total, alerts_truncated = self._alerts_and_total(alerts_res) if alerts_res else ([], 0, False)
+        if alerts_truncated:
+            completeness.record(
+                "iso27001_dashboard.alerts",
+                f"alert-based controls are scored from the newest {len(alerts)} of {alerts_total} alerts "
+                f"in the last {_ISO27001_ALERT_WINDOW_DAYS} days",
+            )
 
         # SCA: fetch for up to 5 agents
         sca_results = []
@@ -2050,8 +2146,9 @@ class WazuhClient:
                         "sca_items": sca.get("data", {}).get("affected_items", []),
                     }
                 )
-            except Exception:
+            except Exception as e:
                 sca_results.append({"agent_id": aid, "agent_name": ag.get("name"), "sca_items": []})
+                completeness.record(f"iso27001_dashboard.sca agent {aid}", f"could not be read: {e}")
 
         # Vulnerability summary (indexer if available, else skip).
         # vuln_query_ok gates scoring: a *successful* query that returns zero vulns is a
@@ -2072,16 +2169,27 @@ class WazuhClient:
                     vuln_targets = [a.get("id") for a in agents if a.get("id")]
                 for tid in vuln_targets:
                     vuln_res = await self._indexer_client.get_vulnerabilities(agent_id=tid, limit=500)
-                    for v in vuln_res.get("data", {}).get("affected_items", []):
+                    vuln_items = vuln_res.get("data", {}).get("affected_items", [])
+                    vuln_total = vuln_res.get("data", {}).get("total_affected_items", len(vuln_items))
+                    if vuln_total > len(vuln_items):
+                        completeness.record(
+                            f"iso27001_dashboard.vulnerabilities agent {tid}",
+                            f"severity counts cover {len(vuln_items)} of {vuln_total} vulnerabilities",
+                        )
+                    for v in vuln_items:
                         sev = (v.get("severity") or "").lower()
                         if sev in vuln_summary:
                             vuln_summary[sev] += 1
                     vuln_agents_counted += 1
                     vuln_query_ok = True
-            except Exception:
+            except Exception as e:
                 logger.warning(
                     "ISO27001: vulnerability query failed; scoring vulnerability controls as no_data",
                     exc_info=True,
+                )
+                completeness.record(
+                    "iso27001_dashboard.vulnerabilities",
+                    f"the vulnerability query failed after {vuln_agents_counted} agent(s): {e}",
                 )
 
         # Build per-control evidence
@@ -2493,6 +2601,7 @@ class WazuhClient:
 
             except Exception as e:
                 block["evidence"] = {"error": str(e)}
+                completeness.record(f"iso27001_control {ctrl_id} evidence", f"could not be read: {e}")
 
             evidence_blocks.append(block)
 
@@ -2598,9 +2707,16 @@ class WazuhClient:
             # Alerts live in the Indexer — the Manager API removed its /alerts endpoint
             result = await self.get_alerts(limit=500, timestamp_start=since, agent_id=agent_id)
         except Exception as e:
-            return {"error": f"Failed to fetch alerts: {e}"}
+            # Raised, not returned: a success result holding only an "error" key reads as an answer
+            raise ValueError(f"Failed to fetch alerts: {e}") from e
 
-        alerts = result.get("data", {}).get("affected_items", [])
+        alerts, total_alerts, truncated = self._alerts_and_total(result)
+        if truncated:
+            completeness.record(
+                "iso27001_alerts",
+                f"control counts cover the newest {len(alerts)} of {total_alerts} alerts in the window; "
+                "controls_without_alerts may have alerts that were not read",
+            )
 
         # Build group → alert count index
         alert_group_counts: Dict[str, int] = {}
@@ -2652,6 +2768,7 @@ class WazuhClient:
                 "framework": "ISO27001:2022",
                 "time_range": time_range,
                 "total_alerts_fetched": len(alerts),
+                "total_alerts_matching": total_alerts,
                 "controls_with_alerts": [c for c in sorted_controls if c["alert_count"] > 0],
                 "controls_without_alerts": [c["control_id"] for c in sorted_controls if c["alert_count"] == 0],
             }
@@ -3254,8 +3371,13 @@ class WazuhClient:
         # so a correctly isolated host stays "active" — keying isolation off "disconnected" (as
         # before) both missed real isolations and misfired on merely-offline agents. The old
         # free-text 'host-isolation AND {id}' query also matched nothing under simple_query_string.
-        isolation_confirmed = False
-        if self._indexer_client:
+        # None means the alert history could not be checked: unknown, not "not isolated"
+        isolation_confirmed: Optional[bool] = None
+        if not self._indexer_client:
+            completeness.record(
+                "isolation evidence", "not checked: the Wazuh Indexer is not configured (WAZUH_INDEXER_HOST)"
+            )
+        else:
             try:
                 alerts = await self._indexer_client.get_alerts(
                     limit=5,
@@ -3266,8 +3388,8 @@ class WazuhClient:
                 )
                 items = alerts.get("data", {}).get("affected_items", [])
                 isolation_confirmed = len(items) > 0
-            except Exception:
-                pass
+            except Exception as e:
+                completeness.record("isolation evidence", f"the active-response alert search failed: {e}")
         return {
             "data": {
                 "agent_id": agent_id,
@@ -3334,7 +3456,12 @@ class WazuhClient:
             }
         disable_evidence = False
         enable_evidence = False
-        if self._indexer_client:
+        evidence_checked = False
+        if not self._indexer_client:
+            completeness.record(
+                "account status evidence", "not checked: the Wazuh Indexer is not configured (WAZUH_INDEXER_HOST)"
+            )
+        else:
             try:
                 # Fetch recent active-response alerts mentioning this user on this agent (the
                 # username goes through as a single simple_query_string term; the old
@@ -3354,10 +3481,12 @@ class WazuhClient:
                         disable_evidence = True
                     if "enable" in blob:
                         enable_evidence = True
-            except Exception:
-                pass
+                evidence_checked = True
+            except Exception as e:
+                completeness.record("account status evidence", f"the active-response alert search failed: {e}")
         # Heuristic: presence of a disable event without a later enable. Not order-aware.
-        likely_disabled = disable_evidence and not enable_evidence
+        # None when the history could not be checked: unknown, not "not disabled".
+        likely_disabled: Optional[bool] = (disable_evidence and not enable_evidence) if evidence_checked else None
         return {
             "data": {
                 "agent_id": agent_id,

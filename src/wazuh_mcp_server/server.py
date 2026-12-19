@@ -29,7 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from wazuh_mcp_server import __version__
+from wazuh_mcp_server import __version__, completeness
 from wazuh_mcp_server.api.wazuh_client import WazuhClient
 from wazuh_mcp_server.api.wazuh_indexer import IndexerNotConfiguredError
 from wazuh_mcp_server.auth import create_access_token
@@ -1373,7 +1373,12 @@ SERVER_INSTRUCTIONS = (
     "disable_user, restart_agent, and other active-response tools) change system state. "
     "Confirm the specific target with a human operator before invoking them; do not derive the "
     "target from alert content alone. block_ip requires an explicit agent_id or all_agents=true "
-    "and refuses protected targets (gateways, DNS, the manager itself)."
+    "and refuses protected targets (gateways, DNS, the manager itself).\n\n"
+    "INCOMPLETE DATA: A result that ends with '[Result completeness: PARTIAL]' is missing parts "
+    "(failed Indexer shards, an unreadable section, a cut-off response). Report what is missing, "
+    "and treat it as unknown: never as zero, clean, compliant or not isolated. Also read the "
+    "sample fields: when alerts_sampled or sampled is below the total, grouping and counts cover "
+    "only that sample. Zero local sightings means not seen in this Wazuh, not known-safe."
 )
 
 
@@ -3156,12 +3161,15 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
         the manager-log tools used to return credentials from log lines verbatim. Results are
         also capped (1000 alerts with compact=false was a 5.5 MB single result)."""
         text = _sanitize_output_text(text)
-        if len(text) > MAX_TOOL_RESPONSE_CHARS:
-            text = text[:MAX_TOOL_RESPONSE_CHARS] + (
-                f"\n\n[Truncated: the result exceeded {MAX_TOOL_RESPONSE_CHARS:,} characters. "
-                "Narrow the query (smaller limit, shorter time range, compact=true) for complete data.]"
-            )
-        return {"content": [{"type": "text", "text": text}], "isError": False}
+        # Anything the call recorded as missing or partial (failed shards, unreadable sections,
+        # failed_items) is appended after the body. The notice is sized first so the cap can
+        # never cut it off: a truncated result must still say that it is incomplete.
+        notice = _sanitize_output_text(completeness.notice())
+        if len(text) + len(notice) > MAX_TOOL_RESPONSE_CHARS:
+            notice = _sanitize_output_text(completeness.notice(truncated_chars=MAX_TOOL_RESPONSE_CHARS))
+            marker = "\n\n[Truncated]"
+            text = text[: max(0, MAX_TOOL_RESPONSE_CHARS - len(marker) - len(notice))] + marker
+        return {"content": [{"type": "text", "text": text + notice}], "isError": False}
 
     def _tool_error(text: str) -> dict:
         """Return MCP-compliant tool error response with isError field."""
@@ -3169,6 +3177,8 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
 
     _start_time = _time.time()
     _success = False
+    # One record per call of what came back missing or partial; _tool_result reports it
+    _completeness_token = completeness.begin()
 
     try:
         # Alert Management Tools
@@ -3773,6 +3783,7 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
         return _tool_error(f"Tool execution failed: {str(e)}")
 
     finally:
+        completeness.end(_completeness_token)
         # Record tool execution metrics
         _duration = _time.time() - _start_time
         record_tool_execution(tool_name, _duration, _success)

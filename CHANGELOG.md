@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Completeness notice.** A tool result that is missing parts ends with `[Result completeness: PARTIAL]` and one line per missing part with its cause, so missing data is not read as zero, clean or compliant. A result without the notice was read in full. It is added for:
+  - Indexer searches answered with failed shards or a timed-out search (HTTP 200 with partial hits);
+  - Manager API reads that return `failed_items`, including cached ones;
+  - composite tools that could not read one of their sources;
+  - responses cut to fit `MAX_TOOL_RESPONSE_CHARS`. The notice is sized before the cut, so it is never cut off.
+
+  The `initialize` instructions tell the client model how to read it. See [output handling](docs/api/README.md#output-handling).
+- `perform_risk_assessment` returns `factors_not_assessed`: the factors left out of the score, with the reason.
+- `get_iso27001_alerts` returns `total_alerts_matching`.
+
+### Fixed
+- `perform_risk_assessment` dropped a failed vulnerability, alert or SCA query without a trace, so an Indexer outage produced a lower risk score.
+- `generate_security_report`:
+  - a failed `top_threats` query became `[]`, which reads as "no threats";
+  - a failed compliance section was left out without a trace;
+  - an agent with no SCA results scored `0`;
+  - "No critical issues detected" was reported even when sections had failed;
+  - the agent total was capped at 500.
+- `wazuh_check_agent_isolation` and `wazuh_check_user_status` on Wazuh 4.x answered `false` when the alert history could not be checked; they now answer `null`.
+- `get_agent_configuration` returned `[]` for a group configuration it failed to read.
+- `get_iso27001_alerts` returned a failed alert query as a success result. It now returns an error.
+- `get_iso27001_dashboard` and `get_iso27001_alerts` scored controls from a 500-alert sample without saying so, and the dashboard's vulnerability counts stopped at 500 per agent without saying so. Both are now reported.
+
+See [UPGRADING.md](UPGRADING.md#upgrading-to-the-next-release-unreleased) for the value changes.
+
 ## [5.2.4] - 2026-12-19
 
 First release on PyPI. No changes to the server's behaviour or configuration.

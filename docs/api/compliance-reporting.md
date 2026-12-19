@@ -71,7 +71,7 @@ An SCA policy counts toward a framework when its ID or name contains one of thes
 
 ### Notes
 
-- Without `agent_id`, the tool reads up to 10 active agents and checks the SCA results of the first 5. An agent whose SCA request fails is included with no policies. With `agent_id`, a failed SCA request is returned as an error.
+- Without `agent_id`, the tool reads up to 10 active agents and checks the SCA results of the first 5. An agent whose SCA request fails is included with no policies and named in the [completeness notice](README.md#output-handling). With `agent_id`, a failed SCA request is returned as an error.
 - If no matching policy is loaded on any checked agent, the result has `assessment: "not_assessable"` and a `reason`, instead of scoring unrelated benchmarks under the framework's name. Stock Wazuh ships CIS benchmark policies, which match `ISO27001` but not the other frameworks' keywords.
 - Otherwise `assessment` is `hardening_coverage`, and `hardening_coverage_pct` is passing checks divided by `total_checks` across the matching policies.
 
@@ -155,7 +155,7 @@ Scores the 14 mapped Annex A controls, aggregates them per domain and overall, a
 
 - Domain and overall scores are weighted averages of the scored controls only. `posture` is `strong_where_measured` (75 or above), `moderate_where_measured` (50 to 74), `weak_where_measured` (below 50) or `insufficient_data`.
 - Each control has a `confidence` of `high`, `medium`, `low` or `none`, based on the amount of evidence and whether its query succeeded.
-- Alert data is limited to the newest 500 alerts from the last 30 days.
+- Alert data is limited to the newest 500 alerts from the last 30 days. When more alerts match, the result ends with a [completeness notice](README.md#output-handling) giving both numbers. The notice also lists a data source that could not be read (agents, alerts, log collector statistics, an agent's SCA results), and vulnerability counts that cover only 500 of an agent's findings.
 - Without the Indexer, alert-based controls report `no_data` and A.8.8 reports `no_data`; the tool still returns a result.
 
 ### Example
@@ -249,7 +249,7 @@ Returns the Wazuh evidence behind one mapped control, or behind every mapped con
 
 - For SCA and vulnerability evidence without `agent_id`, the first active agent is used.
 - `A.7` is accepted but has no mapped controls, so its `controls` list is empty.
-- If one control's query fails, that control's `evidence` is `{"error": "..."}` and the others are still returned. Without the Indexer, vulnerability evidence is a note that the Indexer is not configured.
+- If one control's query fails, that control's `evidence` is `{"error": "..."}`, the others are still returned, and the control is named in the [completeness notice](README.md#output-handling). Without the Indexer, vulnerability evidence is a note that the Indexer is not configured.
 
 ### Example
 
@@ -367,9 +367,9 @@ Maps recent alerts to the alert-based Annex A controls by rule group and returns
 
 ### Notes
 
-- Reads the newest 500 alerts in the window (`total_alerts_fetched`). Counts are per control and an alert can count toward several controls. A.8.16 counts every fetched alert.
+- Reads the newest 500 alerts in the window (`total_alerts_fetched`); `total_alerts_matching` is the true count. When it is larger, the result ends with a [completeness notice](README.md#output-handling), and a control in `controls_without_alerts` may have alerts that were not read. Counts are per control and an alert can count toward several controls. A.8.16 counts every fetched alert.
 - `controls_with_alerts` is sorted by `alert_count` and includes up to 10 `sample_alerts` each; `controls_without_alerts` lists the alert-based controls with no matches.
-- If the Indexer query fails, the result is `{"error": "Failed to fetch alerts: ..."}`.
+- If the Indexer query fails, the tool returns an `isError` result: `Tool execution failed: Failed to fetch alerts: ...`.
 
 ### Example
 
@@ -388,6 +388,7 @@ ISO 27001 Alerts:
     "framework": "ISO27001:2022",
     "time_range": "24h",
     "total_alerts_fetched": 3,
+    "total_alerts_matching": 3,
     "controls_with_alerts": [
       {
         "control_id": "A.8.5",

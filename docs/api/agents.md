@@ -367,7 +367,7 @@ Returns an agent's identity and configuration checksums, plus the shared configu
 
 ### Notes
 
-- Only the first group in the agent's `group` list is read. If that request fails, `group_configuration` is an empty list rather than an error.
+- Only the first group in the agent's `group` list is read. If that request fails, `group_configuration` is `null`, `group_configuration_error` holds the error, and the result ends with a [completeness notice](README.md#output-handling). An empty list means the group has no shared configuration.
 - This is the centrally managed group configuration (`agent.conf`), not the agent's local `ossec.conf`.
 - An unknown agent ID returns an `isError` result: `Agent <id> not found`.
 

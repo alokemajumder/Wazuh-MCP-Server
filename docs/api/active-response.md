@@ -515,7 +515,7 @@ Reports an agent's connection status and whether a recent host-isolation active-
 #### Notes
 
 - `isolation_confirmed` comes only from the alert search. Connection status is not used as a signal, because an isolated host normally keeps its link to the Manager.
-- Without the Indexer, or if the alert search fails, `isolation_confirmed` is `false` and no error is raised.
+- On Wazuh 4.x, without the Indexer or when the alert search fails, `isolation_confirmed` is `null` (unknown, not "not isolated") and the result ends with a [completeness notice](README.md#output-handling) giving the reason. No error is raised.
 - An unknown agent ID returns an `isError` result.
 
 #### Example
@@ -603,7 +603,7 @@ Reports whether a user account was recently disabled or re-enabled, based on act
 #### Notes
 
 - Each matching alert is classified by its rule description: containing `disable` sets `disable_action_found`, containing `enable` sets `enable_action_found`. `likely_disabled` is `true` when a disable action was found and no enable action was. Event order is not considered.
-- Without the Indexer, or if the search fails, all three flags are `false` and no error is raised.
+- On Wazuh 4.x, without the Indexer or when the search fails, `likely_disabled` is `null` (unknown), the two `*_action_found` flags are `false`, and the result ends with a [completeness notice](README.md#output-handling) giving the reason. No error is raised.
 
 #### Example
 

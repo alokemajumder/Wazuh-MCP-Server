@@ -160,7 +160,12 @@ Computes a 0 to 100 risk score for one agent, or for the environment, from agent
 ### Notes
 
 - The SCA average is taken from the first active agent in scope only (`sca_average_score`).
-- Without the Indexer, or if an Indexer query fails, the vulnerability and alert factors are skipped and `vulnerability_summary` / `alert_summary` are `null`. The result is not an error in that case, so a low score can reflect missing data.
+- A factor that could not be assessed adds nothing to the score. Each one is listed in `factors_not_assessed` with the reason, and the result ends with a [completeness notice](README.md#output-handling). The cases are:
+  - Without the Indexer, the vulnerability and alert factors are skipped.
+  - When an Indexer query fails, the factor it feeds is skipped.
+  - When the SCA query fails, or no agent in scope is active, the SCA factor is skipped.
+
+  In each case `vulnerability_summary` / `alert_summary` are `null`, and the result is not an error. A low score with a non-empty `factors_not_assessed` reflects missing data, not low risk.
 - The agent list is requested without a `limit`, so the Manager API's default page size applies.
 
 ### Example
@@ -197,7 +202,8 @@ Risk Assessment:
       "low": 61
     },
     "alert_summary": {"high_severity_alerts_24h": 4231},
-    "sca_average_score": 57
+    "sca_average_score": 57,
+    "factors_not_assessed": []
   }
 }
 ```
@@ -283,19 +289,19 @@ Builds a structured report whose sections depend on the report type.
 
 | Section | Report types | Content |
 |---------|--------------|---------|
-| `agents` | all | Total, active and disconnected counts for up to 500 agents |
+| `agents` | all | Total agents (the API's count), and active and disconnected counts for the first 500. With more than 500 agents, `status_counted_for` says how many were counted |
 | `manager` | all | Manager API version and hostname from `GET /` |
 | `alerts` | all (Indexer) | True total for the window, and a severity breakdown of the newest 500 alerts: `critical` (level 12+), `high` (10 to 11), `medium` (7 to 9), `low` (below 7) |
 | `vulnerabilities` | all (Indexer) | Vulnerability summary for all open findings (not limited to the window) |
 | `top_threats` | all (Indexer) | Top 5 entries from `get_top_security_threats` for the window |
-| `compliance_summary` | `weekly`, `monthly` | Average SCA score for up to 3 active agents |
-| `recommendations` | when `include_recommendations` is true | Actions for critical alerts in the sample, critical vulnerabilities and disconnected agents, or an `info` entry when none apply |
+| `compliance_summary` | `weekly`, `monthly` | Average SCA score for up to 3 active agents; `avg_score` is `null` for an agent with no SCA results |
+| `recommendations` | when `include_recommendations` is true | Actions for critical alerts in the sample, critical vulnerabilities and disconnected agents. When none apply, an `info` entry; if any section was missing or partial, it says the report is not an all-clear |
 
 The window is 24 hours for `daily`, 7 days for `weekly`, 30 days for `monthly` and 1 hour for `incident`.
 
 ### Notes
 
-- Without the Indexer, the `alerts`, `vulnerabilities` and `top_threats` sections are omitted. A section whose query fails contains `{"error": "..."}` instead of data, except `top_threats`, which becomes an empty list, and `compliance_summary`, which is left out (agents whose SCA query fails are skipped); the report as a whole still succeeds.
+- Without the Indexer, the `alerts`, `vulnerabilities` and `top_threats` sections are omitted. A section whose query fails contains `{"error": "..."}` instead of data; an agent whose SCA query fails is left out of `compliance_summary`. The report as a whole still succeeds, and every omitted or failed section is listed in the [completeness notice](README.md#output-handling).
 
 ### Example
 

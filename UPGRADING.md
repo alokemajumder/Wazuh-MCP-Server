@@ -1,5 +1,22 @@
 # Upgrading
 
+## Upgrading to the next release (unreleased)
+
+No configuration changes. A result that is missing parts now ends with a `[Result completeness: PARTIAL]` notice ([output handling](docs/api/README.md#output-handling)); a result without it is unchanged. Scripts that parse tool output should know about these value changes, each made so that missing data no longer looks like a real answer:
+
+| Tool | Field | Before | Now |
+|------|-------|--------|-----|
+| `wazuh_check_agent_isolation` (4.x) | `isolation_confirmed` when the alert search could not run | `false` | `null` |
+| `wazuh_check_user_status` (4.x) | `likely_disabled` when the alert search could not run | `false` | `null` |
+| `get_agent_configuration` | `group_configuration` when the group read fails | `[]` | `null`, with `group_configuration_error` |
+| `generate_security_report` | `sections.top_threats` when its query fails | `[]` | `{"error": "..."}` |
+| `generate_security_report` | `sections.compliance_summary.scores[].avg_score` for an agent with no SCA results | `0` | `null` |
+| `generate_security_report` | `sections.agents.total` with more than 500 agents | `500` | the API's total, with `status_counted_for` |
+| `perform_risk_assessment` | `factors_not_assessed` | absent | list of factors left out of the score |
+| `get_iso27001_alerts` | failed alert query | success result `{"error": ...}` | `isError` result |
+| `get_iso27001_alerts` | `total_alerts_matching` | absent | true match count |
+| every tool | over-size marker | `[Truncated: the result exceeded N characters. ...]` | `[Truncated]` plus the completeness notice |
+
 ## Upgrading to 5.2.3
 
 The repository moved to [alokemajumder/Wazuh-MCP-Server](https://github.com/alokemajumder/Wazuh-MCP-Server), and release images moved with it:

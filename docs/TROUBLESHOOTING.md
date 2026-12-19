@@ -191,7 +191,8 @@ These refusals come from policy settings, not from faults.
 | `Invalid parameter 'file_path': must be an absolute path. ...` | Relative quarantine path | Pass the full path |
 | `Invalid parameter 'duration': per-call block durations are not supported ...` | A positive `duration` on a block tool; Wazuh ignores the timeout for API-triggered active response | Omit `duration`; remove the block later |
 | `Tool execution failed: Cannot remove a firewall block through the Wazuh API: ...` (or `host-deny`) | No undo command is configured. Stock Wazuh cannot remove a block through the API | Deploy an undo active-response script and set `WAZUH_AR_FIREWALL_UNDO_COMMAND` / `WAZUH_AR_HOSTDENY_UNDO_COMMAND` |
-| Text ends with `[Truncated: the result exceeded N characters. ...]` | The result is longer than `MAX_TOOL_RESPONSE_CHARS` | Use a smaller `limit`, a shorter time range, or `compact=true` |
+| Text ends with `[Truncated]` and a completeness notice listing `response: cut at N characters` | The result is longer than `MAX_TOOL_RESPONSE_CHARS` | Use a smaller `limit`, a shorter time range, or `compact=true` |
+| Text ends with `[Result completeness: PARTIAL]` | Part of the data could not be read: failed Indexer shards, a timed-out search, Manager API `failed_items`, or a failed sub-query in a composite tool. Each line names the part and the error | Fix the cause the line names (Indexer cluster health, an unreachable node, credentials), then run the tool again. Until then, treat the listed parts as unknown |
 | `search_external_context` returns `"enabled": false` | `YDC_API_KEY` is not set | Set it, or hide the tool with `WAZUH_DISABLED_TOOLS` |
 
 Active-response tools report `execution_status: "dispatched"`: Wazuh accepted the command for delivery. To confirm the effect on the agent, use the matching `wazuh_check_*` tool.

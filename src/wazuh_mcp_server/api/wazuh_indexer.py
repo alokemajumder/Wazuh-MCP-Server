@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from wazuh_mcp_server import completeness
 from wazuh_mcp_server.api import wcs
 from wazuh_mcp_server.config import tls_verify
 
@@ -157,6 +158,39 @@ class WazuhIndexerClient:
         return None
 
     @staticmethod
+    def _note_partial(index: str, data: Any) -> Any:
+        """Record a search the Indexer answered only in part, and return the response unchanged.
+
+        OpenSearch answers HTTP 200 when some shards failed or the search hit its timeout, with
+        the hits and aggregations of the shards that did answer. Counts from such a response are
+        lower bounds, so the tool result says so instead of presenting them as the whole index.
+        """
+        if not isinstance(data, dict):
+            return data
+        shards = data.get("_shards") or {}
+        failed = shards.get("failed") or 0
+        if isinstance(failed, int) and failed > 0:
+            reason = ""
+            failures = shards.get("failures") or []
+            if failures and isinstance(failures[0], dict):
+                cause = failures[0].get("reason") or {}
+                if isinstance(cause, dict):
+                    reason = cause.get("reason") or cause.get("type") or ""
+                else:
+                    reason = str(cause)
+            completeness.record(
+                f"Indexer {index}",
+                f"{failed} of {shards.get('total', '?')} shards failed"
+                + (f" ({reason})" if reason else "")
+                + "; counts and results cover only the shards that answered",
+            )
+        if data.get("timed_out") is True:
+            completeness.record(
+                f"Indexer {index}", "the search timed out; results cover only what was collected in time"
+            )
+        return data
+
+    @staticmethod
     def _total_hits(hits: Dict[str, Any], default: int = 0) -> int:
         """Read hits.total tolerating both the object ({'value': N}) and legacy int forms."""
         total = hits.get("total", default)
@@ -274,9 +308,10 @@ class WazuhIndexerClient:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
             response.raise_for_status()
             try:
-                return response.json()
+                data = response.json()
             except (json.JSONDecodeError, ValueError):
                 raise ValueError(f"Invalid JSON response from Wazuh Indexer: {index}")
+            return self._note_partial(index, data)
 
         except httpx.HTTPStatusError as e:
             logger.error(f"Indexer search failed: {e.response.status_code} - {e.response.text}")
@@ -309,9 +344,10 @@ class WazuhIndexerClient:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
             response.raise_for_status()
             try:
-                return response.json()
+                data = response.json()
             except (json.JSONDecodeError, ValueError):
                 raise ValueError(f"Invalid JSON response from Wazuh Indexer: {index}")
+            return self._note_partial(index, data)
         except httpx.HTTPStatusError as e:
             logger.error(f"Indexer aggregation failed: {e.response.status_code} - {e.response.text}")
             if e.response.status_code >= 500:
@@ -847,7 +883,7 @@ class WazuhIndexerClient:
         try:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
             response.raise_for_status()
-            return response.json()
+            return self._note_partial(index, response.json())
         except httpx.HTTPStatusError as e:
             logger.error(f"Vulnerability summary query failed: {e.response.status_code}")
             if e.response.status_code >= 500:

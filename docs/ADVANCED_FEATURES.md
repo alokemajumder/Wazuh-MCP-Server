@@ -22,7 +22,7 @@ On SIGTERM the server stops background tasks, closes the session-store connectio
 
 ### Response limits
 
-- Each tool result is capped at `MAX_TOOL_RESPONSE_CHARS` (default 1,000,000 characters); longer results are truncated with a note asking for a narrower query.
+- Each tool result is capped at `MAX_TOOL_RESPONSE_CHARS` (default 1,000,000 characters); longer results are truncated with a note asking for a narrower query. A result that is missing parts (failed Indexer shards, an unreadable source) ends with a completeness notice; see [Output handling](api/README.md#output-handling).
 - Credentials in log text (`password=`, `token=`, `Authorization:` and similar) are redacted from every tool result.
 - When process memory exceeds `MAX_MEMORY_MB` (default 512, minimum 64), non-probe requests receive `503` and `/ready` reports `memory: over_limit`.
 
