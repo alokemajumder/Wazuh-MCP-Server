@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Kubernetes example.** `deploy/kubernetes/` has Kustomize manifests for a single instance: a non-root Deployment with a read-only root filesystem, liveness on `/health` and readiness on `/ready`, a ConfigMap, a Secret, a ClusterIP Service and an optional Ingress with TLS. See [Operations](docs/OPERATIONS.md#kubernetes) (#180).
+
 ## [5.3.0] - 2026-12-19
 
 A blue-team release: results that say when they are incomplete, vulnerability triage by exploitation evidence, timelines and ATT&CK progression for investigations, SOC prompts, and an opt-in threat-intel lookup. 61 tools (from 56), plus `lookup_threat_intel` when enabled. Everything that downloads or sends data is off by default, and no existing setting changes meaning, so a 5.2.x configuration starts unchanged. Supported Wazuh versions are unchanged: 4.8.0 – 4.14.11 and 5.0.0.

@@ -45,6 +45,34 @@ python deploy.py cleanup    # docker compose down --volumes --remove-orphans
 
 Release builds are pushed to `ghcr.io/alokemajumder/wazuh-mcp-server`, tagged `<version>` (for example `5.3.0`), `<major>.<minor>` and `v<version>`. Builds from `main` are also tagged `latest`. The image runs as UID 1000 and defaults to `ENVIRONMENT=production`.
 
+### Kubernetes
+
+`deploy/kubernetes/` holds example manifests for a single instance, applied with Kustomize:
+
+```bash
+openssl rand -hex 32                                                       # AUTH_SECRET_KEY
+echo "wazuh_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"         # MCP_API_KEY
+
+# Set WAZUH_HOST and WAZUH_USER in configmap.yaml and the three values in secret.yaml, then:
+kubectl apply -k deploy/kubernetes
+kubectl -n wazuh-mcp rollout status deployment/wazuh-mcp-server
+```
+
+To keep secrets out of files, remove the `secret.yaml` line from `kustomization.yaml` and create the Secret yourself; the command is in the comment at the top of `secret.yaml`.
+
+What the manifests do:
+
+- **Namespace:** `wazuh-mcp`, enforcing the `restricted` Pod Security Standard.
+- **Deployment:** one replica of `ghcr.io/alokemajumder/wazuh-mcp-server:5.3.0` with the `Recreate` strategy, because state is held in the process (see [Running more than one instance](#running-more-than-one-instance)). It runs as UID 1000 with a read-only root filesystem, all capabilities dropped and no service account token; `/tmp` is a 64 MB in-memory `emptyDir`.
+- **Probes:** startup and liveness on `/health`, readiness on `/ready`. While the Manager is unreachable the pod stays `Running` but `0/1` ready, so it leaves the Service without being restarted.
+- **Configuration:** the ConfigMap and the Secret (`WAZUH_PASS`, `AUTH_SECRET_KEY`, `MCP_API_KEY`) are read with `envFrom`. Changing either needs `kubectl -n wazuh-mcp rollout restart deployment/wazuh-mcp-server`. The placeholders in `secret.yaml` are rejected at startup.
+- **Limits:** 1 CPU and 640 MiB of memory, above the default `MAX_MEMORY_MB` of 512.
+- **Manager TLS:** a commented volume in `deployment.yaml` mounts a CA from a ConfigMap at `/app/certs`; set `WAZUH_CA_BUNDLE=/app/certs/ca.pem` with it (see [Manager TLS](configuration.md#manager-tls)).
+- **Service:** `ClusterIP` on port 3000. To try it without an Ingress: `kubectl -n wazuh-mcp port-forward svc/wazuh-mcp-server 3000:3000`.
+- **Ingress:** `ingress.yaml` is an example with TLS and is not applied until you uncomment it in `kustomization.yaml`. Set the class, host and TLS secret first. `GET /mcp` is a long-lived event stream, so turn off response buffering and raise the read timeout on your controller; the annotations in the file are the ingress-nginx ones. `TRUSTED_PROXIES` takes exact proxy IPs, not CIDR ranges.
+
+If you set `OPS_ALLOWED_IPS`, include the node addresses: the kubelet probes arrive from the node, and a blocked `/health` restarts the pod.
+
 ## Service management
 
 ```bash

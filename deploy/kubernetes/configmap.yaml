@@ -1,0 +1,42 @@
+# Non-secret settings. Every variable is described in docs/configuration.md.
+# The Deployment reads this with envFrom, so a change needs a restart:
+#   kubectl -n wazuh-mcp rollout restart deployment/wazuh-mcp-server
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wazuh-mcp-server
+  labels:
+    app.kubernetes.io/name: wazuh-mcp-server
+data:
+  # --- Wazuh Manager (required) ---
+  WAZUH_HOST: "wazuh-manager.example.com"
+  WAZUH_PORT: "55000"
+  WAZUH_USER: "mcp-service-account"
+  # Manager TLS is verified by default. Mount the CA (see the commented volume in
+  # deployment.yaml) and point at it, or skip verification for a first test only.
+  # WAZUH_CA_BUNDLE: "/app/certs/ca.pem"
+  # WAZUH_ALLOW_SELF_SIGNED: "true"
+
+  # --- Wazuh Indexer (needed by the alert and vulnerability tools) ---
+  # WAZUH_INDEXER_HOST: "wazuh-indexer.example.com"
+  # WAZUH_INDEXER_PORT: "9200"
+  # WAZUH_INDEXER_USER: "mcp-indexer-user"
+
+  # --- Server ---
+  ENVIRONMENT: "production"
+  MCP_HOST: "0.0.0.0"
+  MCP_PORT: "3000"
+  AUTH_MODE: "bearer"
+  LOG_LEVEL: "INFO"
+  LOG_FORMAT: "json"
+  # Keep this below the container memory limit in deployment.yaml
+  MAX_MEMORY_MB: "512"
+  # Exact origins of browser-based clients (no wildcards)
+  ALLOWED_ORIGINS: "https://claude.ai"
+
+  # --- Behind an Ingress ---
+  # Exact IPs (not CIDRs) of the proxy pods whose X-Forwarded-For is trusted for rate limiting
+  # TRUSTED_PROXIES: "10.244.0.12"
+  # Limit /health, /ready and /metrics to these IPs or CIDRs. The kubelet probes come from
+  # the node's address, so include the node range or the pod will be restarted.
+  # OPS_ALLOWED_IPS: "10.0.0.0/8"

@@ -1,0 +1,38 @@
+# Example only, not applied by default: uncomment the ingress.yaml line in kustomization.yaml
+# after setting the class, host and TLS secret. The server speaks plain HTTP, so TLS ends here.
+#
+# The TLS secret must exist in the same namespace:
+#   kubectl -n wazuh-mcp create secret tls wazuh-mcp-tls --cert=tls.crt --key=tls.key
+# or let cert-manager create it with the annotation below.
+#
+# GET /mcp is a long-lived event stream. Whatever controller you use, turn response buffering
+# off for it and raise the read timeout above the default 60 s. The annotations shown are the
+# ingress-nginx ones; other controllers have their own.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wazuh-mcp-server
+  labels:
+    app.kubernetes.io/name: wazuh-mcp-server
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - mcp.example.com
+      secretName: wazuh-mcp-tls
+  rules:
+    - host: mcp.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: wazuh-mcp-server
+                port:
+                  name: http

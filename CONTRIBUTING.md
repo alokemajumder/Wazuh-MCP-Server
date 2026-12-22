@@ -85,6 +85,7 @@ Wazuh-MCP-Server/
 ├── compose.dev.yml         # Development container
 ├── compose.local-llm.yml   # vLLM + Open WebUI overlay
 ├── deploy.py, deploy.bat   # Scripted Docker deployment
+├── deploy/kubernetes/      # Example Kubernetes manifests (Kustomize)
 ├── pyproject.toml
 └── requirements.txt        # Runtime dependencies installed in the Docker image
 ```
@@ -194,7 +195,7 @@ When the workflow reports a new 4.x or 5.x release: read its release notes, run 
 
 Versions follow [Semantic Versioning](https://semver.org/). The current release is listed in [CHANGELOG.md](CHANGELOG.md).
 
-1. Set the version in `pyproject.toml` and `src/wazuh_mcp_server/__init__.py` (the release workflow fails if either differs from the tag), update the defaults in `Dockerfile`, `compose.yml` and `deploy.py`, and move the *Unreleased* changelog entries under the new version.
+1. Set the version in `pyproject.toml` and `src/wazuh_mcp_server/__init__.py` (the release workflow fails if either differs from the tag), update the defaults in `Dockerfile`, `compose.yml` and `deploy.py` and the image tag in `deploy/kubernetes/deployment.yaml`, and move the *Unreleased* changelog entries under the new version.
 2. Tag and push:
 
    ```bash
