@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Grafana dashboard for the Prometheus metrics at `/metrics` (`deploy/grafana/wazuh-mcp-server.json`): request and error rate by endpoint, latency percentiles, tool calls, connections, sessions, cache hit ratio, and memory against `MAX_MEMORY_MB`. See [Grafana dashboard](docs/OPERATIONS.md#grafana-dashboard).
+
 ## [5.3.0] - 2026-12-19
 
 A blue-team release: results that say when they are incomplete, vulnerability triage by exploitation evidence, timelines and ATT&CK progression for investigations, SOC prompts, and an opt-in threat-intel lookup. 61 tools (from 56), plus `lookup_threat_intel` when enabled. Everything that downloads or sends data is off by default, and no existing setting changes meaning, so a 5.2.x configuration starts unchanged. Supported Wazuh versions are unchanged: 4.8.0 – 4.14.11 and 5.0.0.
