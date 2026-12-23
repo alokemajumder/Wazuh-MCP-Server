@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A local vulnerability feed (`WAZUH_VULN_KEV_URL`, `WAZUH_VULN_EPSS_URL`) given as a Windows path such as `C:\feeds\kev.json` or as a `file:///C:/...` URL could not be read, so priorities came back `unknown`. Percent-encoding in `file://` URLs, such as `%20`, is now decoded on every platform.
+- A local vulnerability feed (`WAZUH_VULN_KEV_URL`, `WAZUH_VULN_EPSS_URL`) given as a Windows path such as `C:\feeds\kev.json` or as a `file:///C:/...` URL could not be read, so priorities that need it came back `unknown`. Percent-encoding in `file://` URLs, such as `%20`, is now decoded on every platform.
 
 ## [5.3.0] - 2026-12-19
 
