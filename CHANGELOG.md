@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A local vulnerability feed (`WAZUH_VULN_KEV_URL`, `WAZUH_VULN_EPSS_URL`) given as a Windows path such as `C:\feeds\kev.json` or as a `file:///C:/...` URL could not be read, so priorities came back `unknown`. Percent-encoding in `file://` URLs, such as `%20`, is now decoded on every platform.
+
 ## [5.3.0] - 2026-12-19
 
 A blue-team release: results that say when they are incomplete, vulnerability triage by exploitation evidence, timelines and ATT&CK progression for investigations, SOC prompts, and an opt-in threat-intel lookup. 61 tools (from 56), plus `lookup_threat_intel` when enabled. Everything that downloads or sends data is off by default, and no existing setting changes meaning, so a 5.2.x configuration starts unchanged. Supported Wazuh versions are unchanged: 4.8.0 – 4.14.11 and 5.0.0.
