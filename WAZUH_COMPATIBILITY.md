@@ -6,7 +6,7 @@ Which Wazuh versions this server works with, which Wazuh APIs it calls, and what
 
 | Wazuh version | Status |
 |---|---|
-| 4.8.0 – 4.14.11 | Supported. The Wazuh Indexer is required for alert, vulnerability and alert-backed compliance tools. |
+| 4.8.0 – 4.14.12 | Supported. The Wazuh Indexer is required for alert, vulnerability and alert-backed compliance tools. |
 | 5.0.0 | Supported. The Wazuh Indexer is required for most tools (see [Wazuh 5.x](#wazuh-5x)). Checked against the published 5.0.0 API specification and index templates. Run against a live 5.0.0-rc3 deployment: the read tools ([#164](https://github.com/alokemajumder/Wazuh-MCP-Server/pull/164#issuecomment-7820438101)), and in 5.2.0 agent and manager restarts and an active-response request through a monitor, from request to block to expiry ([results](https://github.com/alokemajumder/Wazuh-MCP-Server/pull/164#issuecomment-7842052667), [lifecycle](https://github.com/alokemajumder/Wazuh-MCP-Server/pull/164#issuecomment-7842480080)). Not yet run on 5.0.0 GA. |
 | Later 5.x | Not yet checked. The weekly compatibility workflow fails when one is released, until it has been checked. |
 | 4.0 – 4.7 | Not supported. Vulnerability data lives in the Manager API on these versions, and this server only reads it from the Indexer. |
@@ -16,12 +16,15 @@ What has been checked:
 
 - Every Manager API endpoint the server calls (listed below), the query parameters it sends and
   the RBAC actions were compared with the published API specification of **every release from
-  4.8.0 to 4.14.11**. They are the same in all of them, except that `PUT /manager/restart`
+  4.8.0 to 4.14.12**. They are the same in all of them, except that `PUT /manager/restart`
   answers 202 instead of 200 from 4.14.0; both are handled. `tools/check_wazuh_api.py` repeats
   the comparison, and a weekly workflow runs it against new 4.x and 5.x releases. The endpoints
   the server calls on 5.x were compared the same way with the **5.0.0** specification. The tool
   also compares the `GET /agents` fields the server selects with the Manager's `Agent.fields`
   (`framework/wazuh/core/agent.py`) of each release.
+- 4.14.12 was checked against its API specification and release notes only. Its specification
+  differs from 4.14.11 in example values alone. The index mappings, source and live runs below
+  were not repeated for it.
 - The 5.x index names and the WCS fields the server queries were taken from the 5.0.0 index
   templates (`wazuh-indexer-plugins`, tag `v5.0.0`) and the WCS field reference.
 - The index mappings of the fields the server queries: `wazuh-states-vulnerabilities-*` in 4.8.0,
@@ -45,6 +48,7 @@ What has been checked:
 | 4.14.9 | `disable-account` ignores usernames containing `@`, and no longer reports success when the account was not disabled | `wazuh_disable_user` refuses such names for agents from 4.14.9 |
 | 4.14.10 | `disable-account` supports macOS; a full vulnerability re-scan covers only connected agents and those the Manager's start disconnected | Findings of other disconnected agents may be out of date |
 | 4.14.11 | Firewall scripts no longer ignore failed commands; the snort decoder no longer truncates `srcip` or keeps the port in `dstip` | Snort alerts indexed by earlier versions may not match `srcip`/`dstip` filters |
+| 4.14.12 | The vulnerability scanner no longer treats Windows, macOS and Snap package versions that differ only in trailing zeros (`157.0`, `157.0.0`) as different; Syscollector finds per-user and 32-bit Python packages on Windows and scoped npm packages; the Windows hotfix inventory no longer lists failed, staged or removed updates | Findings and package lists from earlier agents and Managers can include false positives and miss packages, until the Manager is upgraded and the agents are re-scanned. No change to the API the server calls |
 | 5.0.0 | New data model and API surface | See [Wazuh 5.x](#wazuh-5x) |
 
 ## Wazuh 5.x
@@ -129,7 +133,7 @@ The Indexer account needs read access to `wazuh-findings-v5*`, `wazuh-events-v5*
 | Manager REST API (default port 55000) | `WAZUH_HOST`, `WAZUH_PORT`, `WAZUH_USER`, `WAZUH_PASS` | 4.x: agents, syscollector (processes, ports, packages), FIM (syscheck), SCA, rules, manager logs and statistics, cluster, active response, restarts. 5.x: agents, cluster, logs, statistics, restarts |
 | Wazuh Indexer (default port 9200) | `WAZUH_INDEXER_HOST`, `WAZUH_INDEXER_PORT`, `WAZUH_INDEXER_USER`, `WAZUH_INDEXER_PASS` | 4.x: alerts (`wazuh-alerts-*`) and vulnerability state (`wazuh-states-vulnerabilities-*`). 5.x: findings, events, inventory, FIM, SCA, vulnerabilities and rules (see [Indexer indices used](#indexer-indices-used)) |
 
-The Manager API has no alerts or vulnerability endpoints in any release from 4.8.0 to 4.14.11,
+The Manager API has no alerts or vulnerability endpoints in any release from 4.8.0 to 4.14.12,
 so alert search, alert aggregation, vulnerability tools and the alert-backed parts of the
 compliance and ISO 27001 tools need the Indexer. Without `WAZUH_INDEXER_HOST` those tools
 return an "Indexer not configured" error instead of empty results.
@@ -193,14 +197,14 @@ and `/agents/{agent_id}/stats/{component}`; no tool calls them.
 ### Deprecated endpoints
 
 `GET /manager/stats/analysisd` and `GET /manager/stats/remoted` are marked `deprecated: true`
-in every specification from 4.8.0 to 4.14.11. They still respond in those versions. The
+in every specification from 4.8.0 to 4.14.12. They still respond in those versions. The
 specification also defines `GET /manager/daemons/stats`; the server does not use it yet. If a
 future Wazuh release removes the deprecated endpoints, the tools listed against them above
 will fail.
 
 ### Active response request body
 
-The `ActiveResponseBody` schema (4.8.0 to 4.14.11) accepts `command`, `arguments` and `alert.data`; target
+The `ActiveResponseBody` schema (4.8.0 to 4.14.12) accepts `command`, `arguments` and `alert.data`; target
 agents go in the `agents_list` query parameter. The server builds the request that way and
 strips a `custom` key from the body if a caller supplies one. Commands
 dispatched through the API run as `!`-prefixed scripts; the agent ignores the configured

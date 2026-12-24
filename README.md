@@ -13,7 +13,7 @@ Let your Agents or an MCP client — Claude, Open WebUI backed by a local model,
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-6E56CF)](https://modelcontextprotocol.io/specification/2026-07-28)
-[![Wazuh 4.8.0–4.14.11 | 5.0.0](https://img.shields.io/badge/Wazuh-4.8.0–4.14.11%20%7C%205.0.0-005792?logo=wazuh&logoColor=white)](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/WAZUH_COMPATIBILITY.md)
+[![Wazuh 4.8.0–4.14.12 | 5.0.0](https://img.shields.io/badge/Wazuh-4.8.0–4.14.12%20%7C%205.0.0-005792?logo=wazuh&logoColor=white)](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/WAZUH_COMPATIBILITY.md)
 [![GHCR image](https://img.shields.io/badge/ghcr.io-image-2496ED?logo=docker&logoColor=white)](https://github.com/alokemajumder/Wazuh-MCP-Server/pkgs/container/wazuh-mcp-server)
 [![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.alokemajumder%2Fwazuh--mcp--server-6E56CF)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.alokemajumder/wazuh-mcp-server)
 [![Glama](https://glama.ai/mcp/servers/alokemajumder/Wazuh-MCP-Server/badges/score.svg)](https://glama.ai/mcp/servers/alokemajumder/Wazuh-MCP-Server)
@@ -40,7 +40,7 @@ Let your Agents or an MCP client — Claude, Open WebUI backed by a local model,
 
 | Wazuh version | Status |
 |---|---|
-| 4.8.0 – 4.14.11 | Supported. Alert, vulnerability and alert-backed compliance tools need the Wazuh Indexer |
+| 4.8.0 – 4.14.12 | Supported. Alert, vulnerability and alert-backed compliance tools need the Wazuh Indexer |
 | 5.0.0 | Supported. The version is detected from the Manager. Most tools need the Wazuh Indexer. 5.0 has no active-response API: the action tools request responses through Indexer monitors you set up, and are refused until you do ([details](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/WAZUH_COMPATIBILITY.md#wazuh-5x)) |
 | 4.7 and earlier | Not supported |
 
@@ -50,7 +50,7 @@ What was checked, differences between versions, and the API permissions needed: 
 
 ## Quick Start
 
-Requires Docker with Compose v2, Wazuh 4.8.0 – 4.14.11 or 5.0.0, and a Manager API user.
+Requires Docker with Compose v2, Wazuh 4.8.0 – 4.14.12 or 5.0.0, and a Manager API user.
 
 ```bash
 git clone https://github.com/alokemajumder/Wazuh-MCP-Server.git

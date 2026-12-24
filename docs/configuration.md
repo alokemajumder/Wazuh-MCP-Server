@@ -26,7 +26,7 @@ There are two kinds of boolean variable:
 
 ## Wazuh Manager
 
-Supported versions: Wazuh 4.8.0 – 4.14.11 and 5.0.0 (see [Wazuh Compatibility](../WAZUH_COMPATIBILITY.md)).
+Supported versions: Wazuh 4.8.0 – 4.14.12 and 5.0.0 (see [Wazuh Compatibility](../WAZUH_COMPATIBILITY.md)).
 
 | Variable | Default | Description |
 |----------|---------|-------------|

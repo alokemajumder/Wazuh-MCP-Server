@@ -160,7 +160,7 @@ The principal is `jwt:env-<hash>` for `MCP_API_KEY`, `jwt:<id>` for an `API_KEYS
 
 ### Upgrading Wazuh
 
-Before upgrading the Manager, Indexer or agents, check that the target version is supported (4.8.0 – 4.14.11, 5.0.0) and read [Differences between versions](../WAZUH_COMPATIBILITY.md#differences-between-versions). Before moving from 4.x to 5.0, read [Wazuh 5.x](../WAZUH_COMPATIBILITY.md#wazuh-5x): most tools then need the Indexer and new Indexer permissions, and active response is refused. The version is detected again within a minute of the Manager coming back, unless `WAZUH_API_VERSION` pins it; then change the setting and restart. Afterwards, run `validate_wazuh_connection` (Manager only) and check `wazuh_indexer` in `/ready`. `/ready` covers only the `default` cluster; for others, run a tool that reads alerts with their `cluster_id`.
+Before upgrading the Manager, Indexer or agents, check that the target version is supported (4.8.0 – 4.14.12, 5.0.0) and read [Differences between versions](../WAZUH_COMPATIBILITY.md#differences-between-versions). Before moving from 4.x to 5.0, read [Wazuh 5.x](../WAZUH_COMPATIBILITY.md#wazuh-5x): most tools then need the Indexer and new Indexer permissions, and active response is refused. The version is detected again within a minute of the Manager coming back, unless `WAZUH_API_VERSION` pins it; then change the setting and restart. Afterwards, run `validate_wazuh_connection` (Manager only) and check `wazuh_indexer` in `/ready`. `/ready` covers only the `default` cluster; for others, run a tool that reads alerts with their `cluster_id`.
 
 ### Updating
 

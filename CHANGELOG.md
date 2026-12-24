@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Wazuh 4.14.12 support.** The supported range is now 4.8.0 – 4.14.12 and 5.0.0. The 4.14.12 API specification differs from 4.14.11 only in example values, so nothing in the server changes. `WAZUH_COMPATIBILITY.md` notes what the release changes in vulnerability findings and package inventory.
+
 ## [5.3.0] - 2026-12-19
 
 A blue-team release: results that say when they are incomplete, vulnerability triage by exploitation evidence, timelines and ATT&CK progression for investigations, SOC prompts, and an opt-in threat-intel lookup. 61 tools (from 56), plus `lookup_threat_intel` when enabled. Everything that downloads or sends data is off by default, and no existing setting changes meaning, so a 5.2.x configuration starts unchanged. Supported Wazuh versions are unchanged: 4.8.0 – 4.14.11 and 5.0.0.
