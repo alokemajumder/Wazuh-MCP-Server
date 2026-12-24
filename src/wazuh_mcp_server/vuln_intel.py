@@ -37,6 +37,7 @@ from array import array
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.request import url2pathname
 
 import httpx
 
@@ -275,8 +276,9 @@ class VulnIntel:
     # ------------------------------------------------------------------ loading
 
     async def _download(self, url: str) -> bytes:
-        if url.startswith("file://") or url.startswith("/"):
-            path = url[len("file://") :] if url.startswith("file://") else url
+        if url.startswith("file://") or url.startswith("/") or os.path.isabs(url):
+            # url2pathname decodes %20 and, on Windows, turns /C:/dir into C:\dir
+            path = url2pathname(url[len("file://") :]) if url.startswith("file://") else url
             return await asyncio.to_thread(_read_local, path)
         if not url.startswith("https://") and not url.startswith("http://"):
             raise FeedError(f"unsupported feed URL {url!r}: use https://, http://, file:// or an absolute path")
