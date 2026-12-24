@@ -1,4 +1,4 @@
-"""Wazuh API client optimized for Wazuh 4.8.0 to 4.14.11 compatibility with latest features."""
+"""Wazuh API client optimized for Wazuh 4.8.0 to 4.14.12 compatibility with latest features."""
 
 import asyncio
 import functools

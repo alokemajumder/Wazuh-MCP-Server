@@ -32,7 +32,7 @@ Conventions shared by all tools are described in the [tool reference overview](R
 
 ## How dispatch works
 
-Dispatch works the same on Wazuh 4.8.0 – 4.14.11; differences between agent versions are noted on the tools ([Wazuh Compatibility](../../WAZUH_COMPATIBILITY.md#differences-between-versions)).
+Dispatch works the same on Wazuh 4.8.0 – 4.14.12; differences between agent versions are noted on the tools ([Wazuh Compatibility](../../WAZUH_COMPATIBILITY.md#differences-between-versions)).
 
 **Wazuh 5.x:** 5.0 removed `PUT /active-response` with no replacement; responses run from Active Response monitors on the Indexer. With `WAZUH_AR_REQUEST_STREAM` set and monitors in place, `wazuh_block_ip`, `wazuh_firewall_drop`, `wazuh_host_deny`, `wazuh_isolate_host`, `wazuh_kill_process`, `wazuh_disable_user` and `wazuh_quarantine_file` write a request finding that a monitor turns into a response, and return `execution_status: "requested"`. Without it they return an error and write nothing. The rollback tools and `wazuh_active_response` always return an error on 5.x. `wazuh_check_blocked_ip`, `wazuh_check_agent_isolation` and `wazuh_check_user_status` read the `wazuh-active-responses` data stream; `wazuh_check_process` and `wazuh_check_file_quarantine` work. Setup: [Active response on Wazuh 5.x](../configuration.md#active-response-on-wazuh-5x). `wazuh_restart` restarts an agent with `PUT /agents/{id}/restart` as before, and the Manager with `PUT /cluster/restart` limited to the node the server is connected to.
 
