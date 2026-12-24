@@ -151,7 +151,7 @@ curl -k -u "$WAZUH_INDEXER_USER:$WAZUH_INDEXER_PASS" "https://$WAZUH_INDEXER_HOS
 
 ## Wazuh version differences
 
-Supported: Wazuh 4.8.0 – 4.14.11 and 5.0.0. On other versions tools may fail with HTTP 404 from the Manager. See [Wazuh Compatibility](../WAZUH_COMPATIBILITY.md).
+Supported: Wazuh 4.8.0 – 4.14.12 and 5.0.0. On other versions tools may fail with HTTP 404 from the Manager. See [Wazuh Compatibility](../WAZUH_COMPATIBILITY.md).
 
 On Wazuh 5.x:
 

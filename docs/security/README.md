@@ -306,7 +306,7 @@ image runs Python 3.13, whose default TLS context applies strict X.509 checks: t
 
 Create a dedicated Manager API user rather than using the built-in admin account. The Manager
 API actions the server uses (from the `x-rbac-actions` of each endpoint in the Wazuh API
-specification, the same from 4.8.0 to 4.14.11; for 5.x see below):
+specification, the same from 4.8.0 to 4.14.12; for 5.x see below):
 
 | Purpose | Actions | Resource type |
 |---|---|---|

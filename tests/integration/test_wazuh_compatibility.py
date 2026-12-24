@@ -1,4 +1,4 @@
-"""Behaviour that differs between Wazuh 4.8.0 and 4.14.11, and the API check tool."""
+"""Behaviour that differs between Wazuh 4.8.0 and 4.14.12, and the API check tool."""
 
 import copy
 import importlib.util
@@ -43,7 +43,7 @@ class TestDisableUser:
         return _client(handle)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("version", ["Wazuh v4.14.9", "Wazuh v4.14.10", "Wazuh v4.14.11"])
+    @pytest.mark.parametrize("version", ["Wazuh v4.14.9", "Wazuh v4.14.10", "Wazuh v4.14.11", "Wazuh v4.14.12"])
     async def test_at_sign_refused_where_the_agent_ignores_it(self, version):
         sent = []
         with pytest.raises(ValueError, match="Nothing was dispatched"):

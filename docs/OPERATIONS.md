@@ -154,6 +154,25 @@ Series with labels appear only after the first matching event.
 curl -s http://localhost:3000/metrics | grep -E '^wazuh_mcp_(requests_total|active_connections|memory_usage_bytes)'
 ```
 
+### Grafana dashboard
+
+[`deploy/grafana/wazuh-mcp-server.json`](../deploy/grafana/wazuh-mcp-server.json) is a Grafana dashboard for these metrics: request and error rate by endpoint, latency percentiles, tool calls, failures and durations by tool, active connections, sessions, cache hit ratio, memory against `MAX_MEMORY_MB`, CPU, authentication attempts and rate-limit rejections.
+
+![Wazuh MCP Server Grafana dashboard](assets/grafana-dashboard.png)
+
+1. Have Prometheus scrape the server. If `OPS_ALLOWED_IPS` is set, it must include the Prometheus host.
+
+   ```yaml
+   scrape_configs:
+     - job_name: wazuh-mcp-server
+       static_configs:
+         - targets: ["localhost:3000"]
+   ```
+
+2. In Grafana, open **Dashboards → New → Import**, upload the JSON file and pick your Prometheus data source. To provision it from a file instead, copy the JSON into a directory that a [dashboard provider](https://grafana.com/docs/grafana/latest/administration/provisioning/#dashboards) reads.
+
+The variables at the top select the data source, the Prometheus `job` and one or more `instance`s. The server does not export its memory limit, so set the `MAX_MEMORY_MB` variable to the value the server runs with (default `512`); the memory gauge and the limit line use it. Panels for labelled series, such as failed tool calls and rate-limit rejections, stay empty until the first matching event.
+
 ## Logs
 
 The server logs to stderr, which Docker collects. `compose.yml` rotates the `json-file` log at 10 MB and keeps 3 files.
@@ -188,7 +207,7 @@ The principal is `jwt:env-<hash>` for `MCP_API_KEY`, `jwt:<id>` for an `API_KEYS
 
 ### Upgrading Wazuh
 
-Before upgrading the Manager, Indexer or agents, check that the target version is supported (4.8.0 – 4.14.11, 5.0.0) and read [Differences between versions](../WAZUH_COMPATIBILITY.md#differences-between-versions). Before moving from 4.x to 5.0, read [Wazuh 5.x](../WAZUH_COMPATIBILITY.md#wazuh-5x): most tools then need the Indexer and new Indexer permissions, and active response is refused. The version is detected again within a minute of the Manager coming back, unless `WAZUH_API_VERSION` pins it; then change the setting and restart. Afterwards, run `validate_wazuh_connection` (Manager only) and check `wazuh_indexer` in `/ready`. `/ready` covers only the `default` cluster; for others, run a tool that reads alerts with their `cluster_id`.
+Before upgrading the Manager, Indexer or agents, check that the target version is supported (4.8.0 – 4.14.12, 5.0.0) and read [Differences between versions](../WAZUH_COMPATIBILITY.md#differences-between-versions). Before moving from 4.x to 5.0, read [Wazuh 5.x](../WAZUH_COMPATIBILITY.md#wazuh-5x): most tools then need the Indexer and new Indexer permissions, and active response is refused. The version is detected again within a minute of the Manager coming back, unless `WAZUH_API_VERSION` pins it; then change the setting and restart. Afterwards, run `validate_wazuh_connection` (Manager only) and check `wazuh_indexer` in `/ready`. `/ready` covers only the `default` cluster; for others, run a tool that reads alerts with their `cluster_id`.
 
 ### Updating
 

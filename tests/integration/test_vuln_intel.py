@@ -11,6 +11,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 os.environ.setdefault("AUTH_MODE", "none")
 
@@ -111,6 +112,18 @@ class TestParsers:
     def test_kev_rejects_bad_files(self, raw):
         with pytest.raises(vi.FeedError):
             vi.parse_kev(raw)
+
+
+class TestLocalFeeds:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("as_url", [str, lambda p: Path(p).as_uri()], ids=["absolute-path", "file-uri"])
+    async def test_native_absolute_path_and_file_uri(self, tmp_path, as_url):
+        folder = tmp_path / "vuln feeds"  # as_uri() writes the space as %20
+        folder.mkdir()
+        kev, epss = _write_feeds(folder)
+        intel = vi.VulnIntel(enabled=True, kev_url=as_url(kev), epss_url=as_url(epss))
+        r = await intel.assess_many(["CVE-2021-44228"])
+        assert r["CVE-2021-44228"]["priority"] == "act" and r["CVE-2021-44228"]["epss"]
 
 
 class TestPriority:

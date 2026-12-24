@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Kubernetes example.** `deploy/kubernetes/` has Kustomize manifests for a single instance: a non-root Deployment with a read-only root filesystem, liveness on `/health` and readiness on `/ready`, a ConfigMap, a Secret, a ClusterIP Service and an optional Ingress with TLS. See [Operations](docs/OPERATIONS.md#kubernetes) (#180).
+- Grafana dashboard for the Prometheus metrics at `/metrics` (`deploy/grafana/wazuh-mcp-server.json`): request and error rate by endpoint, latency percentiles, tool calls, connections, sessions, cache hit ratio, and memory against `MAX_MEMORY_MB`. See [Grafana dashboard](docs/OPERATIONS.md#grafana-dashboard).
+
+### Changed
+
+- **Wazuh 4.14.12 support.** The supported range is now 4.8.0 – 4.14.12 and 5.0.0. The 4.14.12 API specification differs from 4.14.11 only in example values, so nothing in the server changes. `WAZUH_COMPATIBILITY.md` notes what the release changes in vulnerability findings and package inventory.
+
+### Fixed
+
+- A local vulnerability feed (`WAZUH_VULN_KEV_URL`, `WAZUH_VULN_EPSS_URL`) given as a Windows path such as `C:\feeds\kev.json` or as a `file:///C:/...` URL could not be read, so priorities that need it came back `unknown`. Percent-encoding in `file://` URLs, such as `%20`, is now decoded on every platform.
 
 ## [5.3.0] - 2026-12-19
 
