@@ -372,6 +372,27 @@ class TestCombined:
         assert data["verdict"] == "no_detections" and "not proof" in data["note"]
         assert "clean" not in json.dumps(data).lower()
 
+    @pytest.mark.parametrize(
+        "providers,answers,verdict",
+        [
+            ("virustotal", {VT_HOST: _vt(malicious=3)}, "malicious"),
+            ("virustotal", {VT_HOST: _vt(suspicious=1)}, "suspicious"),
+            (
+                "virustotal,otx",
+                {
+                    VT_HOST: _vt(suspicious=1),
+                    OTX_HOST: (200, {"validation": [{"source": "whitelist"}], "pulse_info": {"count": 2}}),
+                },
+                "suspicious",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_malicious_and_suspicious_have_no_note(self, monkeypatch, providers, answers, verdict):
+        Recorder(answers).install(monkeypatch)
+        data = (await _intel(providers).lookup("ip", "8.8.8.8"))["data"]
+        assert data["verdict"] == verdict and "note" not in data
+
     @pytest.mark.asyncio
     async def test_unreachable_provider(self, monkeypatch):
         def boom(request):
