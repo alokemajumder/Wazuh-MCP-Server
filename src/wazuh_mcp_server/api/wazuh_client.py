@@ -1986,7 +1986,9 @@ class WazuhClient:
             agent_pass = sum(p.get("pass", 0) for p in relevant)
             agent_fail = sum(p.get("fail", 0) for p in relevant)
             agent_total = sum(p.get("total_checks", 0) for p in relevant)
-            agent_score = int(agent_pass / agent_total * 100) if agent_total > 0 else None
+            # Over applicable checks only, as Wazuh scores a policy; total_checks also counts "not applicable"
+            agent_applicable = agent_pass + agent_fail
+            agent_score = int(agent_pass / agent_applicable * 100) if agent_applicable > 0 else None
 
             total_pass += agent_pass
             total_fail += agent_fail
@@ -2028,7 +2030,8 @@ class WazuhClient:
                 }
             }
 
-        coverage = int(total_pass / total_checks * 100) if total_checks > 0 else None
+        total_applicable = total_pass + total_fail
+        coverage = int(total_pass / total_applicable * 100) if total_applicable > 0 else None
 
         return {
             "data": {
@@ -2240,14 +2243,14 @@ class WazuhClient:
 
             if source == "sca":
                 kws = ctrl["sca_keywords"]
-                total_p, total_f, total_c = 0, 0, 0
+                total_p, total_f = 0, 0
                 for sr in sca_results:
                     for item in sr["sca_items"]:
                         name_lower = (item.get("policy_id", "") + " " + item.get("name", "")).lower()
                         if not kws or any(kw in name_lower for kw in kws):
                             total_p += item.get("pass", 0)
                             total_f += item.get("fail", 0)
-                            total_c += item.get("total_checks", 0)
+                total_c = total_p + total_f  # applicable checks only
                 if total_c > 0:
                     raw = total_p / total_c * 100
                     # Stricter threshold: penalise heavily if fail rate > 30%
@@ -2379,7 +2382,7 @@ class WazuhClient:
 
             # Overall SCA score for this device
             dev_pass = sum(p.get("pass", 0) for p in sca_items)
-            dev_total = sum(p.get("total_checks", 0) for p in sca_items)
+            dev_total = dev_pass + sum(p.get("fail", 0) for p in sca_items)  # applicable checks only
             dev_score = int(dev_pass / dev_total * 100) if dev_total else None
 
             # Vuln count for this device (from shared summary — per-device needs indexer)

@@ -491,6 +491,52 @@ class TestComplianceHonesty:
         assert "overall_status" not in out
         assert "disclaimer" in out
 
+    # 50 checks pass, none fail, 50 do not apply to the host: Wazuh scores this 100
+    NOT_APPLICABLE_POLICY = {
+        "policy_id": "cis_debian10",
+        "name": "CIS Debian",
+        "pass": 50,
+        "fail": 0,
+        "invalid": 50,
+        "total_checks": 100,
+        "score": 100,
+    }
+
+    def test_not_applicable_checks_do_not_lower_coverage(self):
+        from wazuh_mcp_server.api.wazuh_client import WazuhClient
+
+        agent_data = [{"agent_id": "001", "agent_name": "web-01", "sca_items": [self.NOT_APPLICABLE_POLICY]}]
+        out = WazuhClient._format_compliance_result("ISO27001", ["cis", "iso"], agent_data)["data"]
+        assert out["hardening_coverage_pct"] == 100
+        assert out["results"][0]["hardening_coverage_pct"] == 100
+        assert out["total_checks"] == 100
+
+    @pytest.mark.asyncio
+    async def test_not_applicable_checks_do_not_fail_the_iso_dashboard(self):
+        from wazuh_mcp_server.api.wazuh_client import WazuhClient
+        from wazuh_mcp_server.config import WazuhConfig
+
+        client = WazuhClient(WazuhConfig(wazuh_host="h", wazuh_user="u", wazuh_pass="p"))
+
+        async def fake_request(method, endpoint, **kwargs):
+            if endpoint == "/agents":
+                return {"data": {"affected_items": [{"id": "001", "name": "web-01"}]}}
+            if endpoint == "/sca/001":
+                return {"data": {"affected_items": [self.NOT_APPLICABLE_POLICY]}}
+            return {"data": {"affected_items": []}}
+
+        async def no_alerts(**kwargs):
+            return {"data": {"affected_items": [], "total_affected_items": 0}}
+
+        client._request = fake_request
+        client.get_alerts = no_alerts
+        client.is_v5 = lambda: _async_val(False)
+        data = (await client.get_iso27001_dashboard())["data"]
+        sca_controls = [c for c in data["controls"] if c["data_source"] == "sca" and c["status"] != "no_data"]
+        assert sca_controls and all(c["score"] == 100 and c["status"] == "pass" for c in sca_controls)
+        device = data["endpoint_device_panel"]["devices"][0]
+        assert device["sca_score"] == 100 and device["sca_status"] == "pass"
+
     @pytest.mark.asyncio
     async def test_iso_dashboard_surfaces_coverage_not_passfail(self):
         from types import SimpleNamespace
