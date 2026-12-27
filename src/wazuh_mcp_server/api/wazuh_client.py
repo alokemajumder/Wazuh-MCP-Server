@@ -3307,12 +3307,8 @@ class WazuhClient:
             )
             pending = await self._v5_pending_requests(
                 window, agent_id, {"event.action": "block-ip", "source.ip": ip_address}, matches
-            ) + (
-                await self._v5_pending_requests(
-                    window, None, {"event.action": "block-ip-all", "source.ip": ip_address}, matches
-                )
-                if agent_id
-                else 0
+            ) + await self._v5_pending_requests(
+                window, None, {"event.action": "block-ip-all", "source.ip": ip_address}, matches
             )
             return {
                 "data": {
