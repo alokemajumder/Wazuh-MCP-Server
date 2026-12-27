@@ -73,7 +73,7 @@ An SCA policy counts toward a framework when its ID or name contains one of thes
 
 - Without `agent_id`, the tool reads up to 10 active agents and checks the SCA results of the first 5. An agent whose SCA request fails is included with no policies and named in the [completeness notice](README.md#output-handling). With `agent_id`, a failed SCA request is returned as an error.
 - If no matching policy is loaded on any checked agent, the result has `assessment: "not_assessable"` and a `reason`, instead of scoring unrelated benchmarks under the framework's name. Stock Wazuh ships CIS benchmark policies, which match `ISO27001` but not the other frameworks' keywords.
-- Otherwise `assessment` is `hardening_coverage`, and `hardening_coverage_pct` is passing checks divided by `total_checks` across the matching policies.
+- Otherwise `assessment` is `hardening_coverage`, and `hardening_coverage_pct` is passing checks divided by passed plus failed checks across the matching policies. Checks that don't apply to the host count in `total_checks` but not in the percentage.
 
 ### Example
 
@@ -91,7 +91,7 @@ Compliance Check:
   "data": {
     "framework": "ISO27001",
     "assessment": "hardening_coverage",
-    "hardening_coverage_pct": 51,
+    "hardening_coverage_pct": 57,
     "disclaimer": "Percentage of mapped SCA/CIS configuration checks passing. This is a hardening coverage indicator, NOT a pass/fail compliance certification.",
     "total_checks": 187,
     "total_pass": 96,
@@ -101,7 +101,7 @@ Compliance Check:
       {
         "agent_id": "001",
         "agent_name": null,
-        "hardening_coverage_pct": 51,
+        "hardening_coverage_pct": 57,
         "pass": 96,
         "fail": 71,
         "total_checks": 187,
@@ -147,7 +147,7 @@ Scores the 14 mapped Annex A controls, aggregates them per domain and overall, a
 
 | Data source | Score | Status |
 |-------------|-------|--------|
-| sca | Passing checks as a percentage of all checks in matching policies, minus a penalty of `(fail_rate - 0.30) × 50` when more than 30% fail. SCA is read for up to 5 agents | `pass` at 75 or above, otherwise `fail`; `no_data` without matching checks |
+| sca | Passing checks as a percentage of passed plus failed checks in matching policies, minus a penalty of `(fail_rate - 0.30) × 50` when more than 30% fail. SCA is read for up to 5 agents | `pass` at 75 or above, otherwise `fail`; `no_data` without matching checks |
 | alerts | Not scored (`null`). Alert volume is not treated as a compliance measure | `monitoring_active` when matching alerts exist, otherwise `no_data` |
 | vulnerabilities | `100 - 15 × critical - 5 × high - medium`, minimum 0. Counts come from up to 500 records per agent | `pass` at 75 or above, otherwise `fail`; `no_data` when the Indexer is not configured or the query fails |
 | agents | `min(100, 10 × active agents)` | `active`, or `no_data` with no agents |
@@ -178,7 +178,7 @@ ISO 27001 Dashboard:
     "controls_mapped": 14,
     "controls_total": 93,
     "coverage_pct_of_framework": 15,
-    "overall_weighted_score": 57,
+    "overall_weighted_score": 59,
     "posture": "moderate_where_measured",
     "overall_confidence": "medium",
     "scoring": {
@@ -193,7 +193,7 @@ ISO 27001 Dashboard:
       "A.5": {"name": "Organizational", "weighted_score": null, "controls_measured": 0, "low_confidence_controls": 0},
       "A.6": {"name": "People", "weighted_score": 20, "controls_measured": 1, "low_confidence_controls": 0},
       "A.7": {"name": "Physical", "weighted_score": null, "controls_measured": 0, "low_confidence_controls": 0},
-      "A.8": {"name": "Technological", "weighted_score": 60, "controls_measured": 5, "low_confidence_controls": 0}
+      "A.8": {"name": "Technological", "weighted_score": 61, "controls_measured": 5, "low_confidence_controls": 0}
     },
     "controls": [
       {"control_id": "A.8.8", "title": "Management of technical vulnerabilities", "domain": "A.8", "data_source": "vulnerabilities", "status": "fail", "score": 60, "weight": 4, "confidence": "high", "evidence_count": 4},
@@ -201,15 +201,15 @@ ISO 27001 Dashboard:
     ],
     "failing_controls": [
       {"control_id": "A.8.8", "title": "Management of technical vulnerabilities", "score": 60, "weight": 4},
-      {"control_id": "A.8.1", "title": "User endpoint devices", "score": 47, "weight": 3},
-      {"control_id": "A.8.9", "title": "Configuration management", "score": 47, "weight": 3}
+      {"control_id": "A.8.1", "title": "User endpoint devices", "score": 51, "weight": 3},
+      {"control_id": "A.8.9", "title": "Configuration management", "score": 51, "weight": 3}
     ],
     "no_data_controls": ["A.8.7", "A.8.20"],
     "endpoint_device_panel": {
       "board_summary": "0/2 endpoint device(s) meet the ISO 27001 A.8.1 configuration-hardening baseline (SCA/CIS checks). 2 device(s) need hardening remediation. Critical vulnerabilities outstanding: 2. This reflects configuration hardening only, not full ISO 27001 compliance.",
       "devices": [
-        {"agent_id": "001", "device_name": "mail-01", "sca_score": 51, "sca_policies": 1, "sca_status": "fail", "os": "Ubuntu"},
-        {"agent_id": "003", "device_name": "web-01", "sca_score": 51, "sca_policies": 1, "sca_status": "fail", "os": "Ubuntu"}
+        {"agent_id": "001", "device_name": "mail-01", "sca_score": 57, "sca_policies": 1, "sca_status": "fail", "os": "Ubuntu"},
+        {"agent_id": "003", "device_name": "web-01", "sca_score": 57, "sca_policies": 1, "sca_status": "fail", "os": "Ubuntu"}
       ],
       "total_devices": 2,
       "compliant_devices": 0,
