@@ -1811,6 +1811,8 @@ class WazuhClient:
                     "by_severity": level_dist,
                     "time_range": tr,
                 }
+                if truncated:
+                    _missing("alerts", f"severities counted for the newest {len(alerts)} of {total_alerts} alerts")
             except Exception as e:
                 report["sections"]["alerts"] = {"error": str(e)}
                 _missing("alerts", f"failed: {e}")
