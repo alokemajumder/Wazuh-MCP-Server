@@ -713,6 +713,17 @@ class TestActiveResponse:
         assert result["blocked"] is False and result["pending_requests"] == 4  # block-ip and block-ip-all
 
     @pytest.mark.asyncio
+    async def test_fleet_wide_check_counts_pending_fleet_wide_blocks(self):
+        backend = Backend(ar_stream=STREAM)
+
+        async def find_ar_requests(stream, since, filters):
+            return ["r1"] if filters["event.action"] == "block-ip-all" else []
+
+        backend.client._indexer_client.find_ar_requests = find_ar_requests
+        result = (await backend.client.check_blocked_ip("203.0.113.9"))["data"]
+        assert result["scope"] == "fleet" and result["pending_requests"] == 1
+
+    @pytest.mark.asyncio
     async def test_event_indices_the_manager_would_refuse_are_not_read(self):
         doc = ar_doc("block-ip", "e1")
         doc["event"]["index"] = "wazuh-alerts-4.x-2026.01.01"

@@ -208,10 +208,11 @@ class ThreatIntel:
                 "The providers that know this indicator flagged nothing. That is not proof it is safe: new or "
                 "targeted infrastructure is often unknown to them."
             )
-        elif any(r["status"] == "found" for r in by_provider.values()):
-            data["note"] = "The providers' answers do not support a verdict; read each provider's detail."
-        else:
-            data["note"] = "No provider had data on this indicator. Unknown is not the same as safe."
+        elif verdict == "inconclusive":
+            if any(r["status"] == "found" for r in by_provider.values()):
+                data["note"] = "The providers' answers do not support a verdict; read each provider's detail."
+            else:
+                data["note"] = "No provider had data on this indicator. Unknown is not the same as safe."
         return {"data": data}
 
     async def _one(self, provider: str, indicator_type: str, value: str) -> Dict[str, Any]:
