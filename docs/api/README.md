@@ -47,7 +47,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_entity_timeline` | read | Indexer, Manager API | [security-analysis](security-analysis.md#get_entity_timeline) |
 | `get_attack_chains` | read | Indexer | [security-analysis](security-analysis.md#get_attack_chains) |
 | `check_ioc_reputation` | read | Indexer | [security-analysis](security-analysis.md#check_ioc_reputation) |
-| `lookup_threat_intel` | read | VirusTotal, AbuseIPDB, GreyNoise, OTX (opt-in) | [security-analysis](security-analysis.md#lookup_threat_intel) |
+| `lookup_threat_intel` | read | VirusTotal, AbuseIPDB, GreyNoise, OTX, NetAPI (opt-in) | [security-analysis](security-analysis.md#lookup_threat_intel) |
 | `perform_risk_assessment` | read | Manager + Indexer | [security-analysis](security-analysis.md#perform_risk_assessment) |
 | `get_top_security_threats` | read | Indexer | [security-analysis](security-analysis.md#get_top_security_threats) |
 | `generate_security_report` | read | Manager + Indexer | [security-analysis](security-analysis.md#generate_security_report) |
