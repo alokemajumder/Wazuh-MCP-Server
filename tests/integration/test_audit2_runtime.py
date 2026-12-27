@@ -372,6 +372,35 @@ class TestReadyWithRedis:
             body = (await client.get("/ready")).json()
         assert body.get("metrics", {}).get("total_sessions") == 3, body
 
+    @pytest.mark.asyncio
+    async def test_ready_is_503_when_redis_goes_down_after_startup(self, monkeypatch):
+        from wazuh_mcp_server.session_store import RedisSessionStore
+
+        class Manager:
+            _indexer_client = None
+
+            async def ping_manager(self):
+                return None
+
+        class Redis:
+            down = False
+
+            async def scan(self, **kwargs):
+                if self.down:
+                    raise ConnectionError("connection refused")
+                return 0, []
+
+        redis = Redis()
+        store = RedisSessionStore("redis://127.0.0.1:6399/0", 60)
+        store._redis, store._initialized = redis, True
+        monkeypatch.setattr(mcp_server, "wazuh_client", Manager())
+        monkeypatch.setattr(mcp_server, "_session_store", store)
+        monkeypatch.setattr(mcp_server.memory_manager, "check_memory_usage", lambda: True)
+        for redis.down, expected in ((False, 200), (True, 503)):
+            monkeypatch.setattr(mcp_server, "_ready_cache", None)
+            async with _http() as client:
+                assert (await client.get("/ready")).status_code == expected
+
 
 class TestDeployVerdictGaps:
     @pytest.mark.parametrize("key", ["wazuh_short", "not-a-wazuh-key", "wazuh_" + "a" * 44])

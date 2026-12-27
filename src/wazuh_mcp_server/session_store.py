@@ -313,7 +313,7 @@ class RedisSessionStore(SessionStore):
             return len(await self._scan_keys(self._session_key("*")))
         except Exception as e:
             logger.error(f"Failed to count sessions in Redis: {e}")
-            return 0
+            raise SessionStoreUnavailable(str(e)) from e
 
     async def close(self):
         """Close Redis connection."""
