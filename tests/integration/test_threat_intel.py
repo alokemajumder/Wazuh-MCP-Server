@@ -20,6 +20,7 @@ from wazuh_mcp_server import server as mcp_server  # noqa: E402
 from wazuh_mcp_server import threat_intel as ti  # noqa: E402
 from wazuh_mcp_server.auth import AuthToken  # noqa: E402
 from wazuh_mcp_server.config import ConfigurationError, ServerConfig  # noqa: E402
+from wazuh_mcp_server.security import ToolValidationError, validate_indicator  # noqa: E402
 
 ALL_KEYS = {
     "VIRUSTOTAL_API_KEY": "vt-key",
@@ -475,3 +476,37 @@ class TestTool:
         self._enable(monkeypatch, ti.ThreatIntel.from_env({}))
         result, _ = await _call({"indicator": "8.8.8.8"})
         assert result["isError"] is True
+
+
+class TestDomainValidation:
+    @pytest.mark.parametrize(
+        "domain",
+        [
+            "example.com",
+            "login.office365.com",
+            "a.us-east-1.amazonaws.com",
+            "build.example-corp.com",
+            "x.com",
+            "xn--e1afmkfd.xn--p1ai",
+        ],
+    )
+    def test_valid(self, domain):
+        assert validate_indicator(domain, "domain") == domain
+
+    @pytest.mark.parametrize(
+        "domain",
+        [
+            "localhost",
+            "-bad.com",
+            "bad-.com",
+            "a..com",
+            "example.com.",
+            "1.2.3.4",
+            "a_b.com",
+            "a.com/x",
+            "a" * 64 + ".com",
+        ],
+    )
+    def test_invalid(self, domain):
+        with pytest.raises(ToolValidationError):
+            validate_indicator(domain, "domain")
