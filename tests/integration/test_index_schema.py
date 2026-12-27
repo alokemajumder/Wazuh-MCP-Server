@@ -358,7 +358,7 @@ class TestTool:
         class C:
             _indexer_client = None
 
-            async def is_v5(self):
+            async def data_is_v5(self):
                 return False
 
         monkeypatch.setattr(mcp_server, "cluster_registry", ClusterRegistry({"default": C()}, "default", False))
@@ -372,7 +372,7 @@ class TestTool:
         class C:
             _indexer_client = _FakeIndexer(answers)
 
-            async def is_v5(self):
+            async def data_is_v5(self):
                 return False
 
         monkeypatch.setattr(mcp_server, "cluster_registry", ClusterRegistry({"default": C()}, "default", False))

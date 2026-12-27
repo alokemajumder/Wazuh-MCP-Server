@@ -3245,8 +3245,8 @@ class WazuhClient:
     # Verification Tools
     # =========================================================================
 
-    async def _ar_history_is_v5(self) -> bool:
-        """Whether active-response history is in wazuh-active-responses (5.x) rather than in alerts (4.x)."""
+    async def data_is_v5(self) -> bool:
+        """Whether the Indexer holds the 5.x layout, asking its indices while the Manager can't tell."""
         try:
             return await self.api_major_version(strict=True) >= 5
         except WazuhVersionUnknown:
@@ -3296,7 +3296,7 @@ class WazuhClient:
         nothing and reported a blocked IP as not blocked. Bounded to a recent window so a block
         that already expired long ago isn't reported as still active.
         """
-        v5 = await self._ar_history_is_v5()
+        v5 = await self.data_is_v5()
         if not self._indexer_client:
             raise IndexerNotConfiguredError()
         # Same canonical form the block tools send (::ffff:1.2.3.4 is blocked as 1.2.3.4)
@@ -3347,7 +3347,7 @@ class WazuhClient:
 
     async def check_agent_isolation(self, agent_id: str) -> Dict[str, Any]:
         """Check agent isolation status by examining agent connectivity and alert history."""
-        v5 = await self._ar_history_is_v5()
+        v5 = await self.data_is_v5()
         result = await self._request("GET", "/agents", params={"agents_list": agent_id, "select": "id,name,status"})
         agents = result.get("data", {}).get("affected_items", [])
         if not agents:
@@ -3436,7 +3436,7 @@ class WazuhClient:
 
     async def check_user_status(self, agent_id: str, username: str) -> Dict[str, Any]:
         """Check user account status by searching active response alerts via Elasticsearch."""
-        if await self._ar_history_is_v5():
+        if await self.data_is_v5():
             matches, _ = await self._v5_responses(
                 "now-24h",
                 agent_id,

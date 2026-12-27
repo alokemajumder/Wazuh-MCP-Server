@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/ready` stayed `200` when Redis went down after startup, although session requests were already answered with `503`. It now returns `503`, as documented.
 - On Wazuh 5.x, `check_blocked_ip` without an `agent_id` left waiting fleet-wide block requests out of `pending_requests`.
 - `run_compliance_check` and `get_iso27001_dashboard` counted SCA checks that do not apply to a host as not passed, so a policy Wazuh scores 100 could show as 50 and fail. Both now score applicable checks only (passed + failed), like Wazuh and `get_sca_policy_checks`.
+- On Wazuh 5.x with the Manager unreachable, `get_entity_timeline`, `get_attack_chains` and `check_index_schema` looked for 4.x indices and reported no data or missing indices. They now read the layout from the Indexer, like the alert tools.
 
 ## [5.3.0] - 2026-12-19
 

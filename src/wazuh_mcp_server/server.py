@@ -3924,7 +3924,7 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             indexer = getattr(wazuh_client, "_indexer_client", None)
             if indexer is None:
                 raise IndexerNotConfiguredError()
-            result = await check_index_schema(indexer, await wazuh_client.is_v5())
+            result = await check_index_schema(indexer, await wazuh_client.data_is_v5())
             _success = True
             return _tool_result(f"Index Schema:\n{json.dumps(result, indent=2, default=str)}")
 

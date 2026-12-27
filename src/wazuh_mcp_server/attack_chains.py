@@ -269,7 +269,7 @@ async def find_chains(
 ) -> Dict[str, Any]:
     """Entities ranked by score. `client` is a WazuhClient with an Indexer configured."""
     tactic_weights, progression = weights or load_weights()
-    major = 5 if await client.is_v5() else 4
+    major = 5 if await client.data_is_v5() else 4
     indexer = client._indexer_client
     index = wcs.FINDINGS_INDEX if major >= 5 else ALERTS_INDEX
     candidates = min(max(limit * 5, 50), 500)
