@@ -40,7 +40,7 @@ Returns agents from the Manager API, optionally filtered by ID, status, OS platf
 ### Notes
 
 - `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
-- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small. The 4.x Manager adds `agent_id` to every record whatever is selected.
 - Otherwise the Manager API response is returned unchanged: `data.affected_items` holds full agent records (`id`, `name`, `ip`, `status`, `os`, `version`, `lastKeepAlive`, `dateAdd`, `group`, `node_name` and other fields reported by the Manager), and `data.total_affected_items` is the Manager's total.
 
 ### Example
@@ -210,7 +210,7 @@ Returns the syscollector process inventory for one agent, one page at a time, op
 ### Notes
 
 - `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
-- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small. The 4.x Manager adds `agent_id` to every record whatever is selected.
 - A busy server can hold more processes than one call returns (the limit is 1000). Without paging the rest was unreachable; `page.total_matches` shows how many there are.
 - The character limits on `name` and `name_contains` are the ones the 4.x Manager API accepts. For a name with other characters, such as parentheses, search for a part of it with `name_contains`.
 - To find which agents run a process, this tool needs one call per agent.
@@ -280,7 +280,7 @@ Returns the syscollector network-port inventory for one agent, one page at a tim
 ### Notes
 
 - `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
-- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small. The 4.x Manager adds `agent_id` to every record whatever is selected.
 - Like processes, ports come from the periodic syscollector inventory. On 4.x the Manager API response is returned unchanged; on 5.x the records are built from `wazuh-states-inventory-ports` in the same shape.
 
 ### Example
