@@ -1,6 +1,6 @@
 # Agents
 
-Tools in the `agents` toolset. On Wazuh 4.x all seven read from the Wazuh Manager API and do not need the Indexer. On Wazuh 5.x the process, port and package inventories come from the Indexer (`wazuh-states-inventory-*`), because 5.0 removed the syscollector endpoints.
+Tools in the `agents` toolset. On Wazuh 4.x they read from the Wazuh Manager API and do not need the Indexer, except `search_installed_software`, which reads the package inventory index on both versions. On Wazuh 5.x the process, port and package inventories come from the Indexer (`wazuh-states-inventory-*`), because 5.0 removed the syscollector endpoints.
 
 | Tool | Purpose | Manager API endpoint |
 |------|---------|----------------------|
@@ -10,6 +10,7 @@ Tools in the `agents` toolset. On Wazuh 4.x all seven read from the Wazuh Manage
 | [`get_agent_processes`](#get_agent_processes) | Process inventory for one agent | `GET /syscollector/{agent_id}/processes` |
 | [`get_agent_ports`](#get_agent_ports) | Open-port inventory for one agent | `GET /syscollector/{agent_id}/ports` |
 | [`get_agent_packages`](#get_agent_packages) | Installed version of one package on one agent | `GET /syscollector/{agent_id}/packages` |
+| [`search_installed_software`](#search_installed_software) | Which agents have a package, across the fleet | none (Indexer); `GET /agents` for coverage |
 | [`get_agent_configuration`](#get_agent_configuration) | Agent group configuration | `GET /agents`, `GET /groups/{group}/configuration` |
 
 Agent IDs are 1 to 5 digits and are zero-padded to three digits (`"3"` becomes `"003"`). Conventions shared by all tools are described in the [tool reference overview](README.md).
@@ -348,6 +349,130 @@ Agent Package:
     "note": "From the periodic syscollector inventory, not a live query of the host."
   }
 }
+```
+
+---
+
+## search_installed_software
+
+Searches the package inventory of every agent in one Indexer query: which hosts have software
+matching a name, vendor, architecture or operating system. Use it for fleet questions ("which
+hosts still have Office 2016?"); for one known package on one agent use
+[`get_agent_packages`](#get_agent_packages).
+
+- **Scope:** `wazuh:read`
+- **Data source:** Indexer, `wazuh-states-inventory-packages-*` (Wazuh 4.13 and later) or
+  `wazuh-states-inventory-packages` (Wazuh 5.x); on 4.x with `os_platform` also
+  `wazuh-states-inventory-system-*`. Manager API `GET /agents` for the coverage figures.
+- **Requires:** `WAZUH_INDEXER_HOST`. Wazuh 4.12 and older have no inventory index; the tool
+  returns an error there instead of asking the Manager once per agent.
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `name_contains` | string | no | | Part of the package name, any case. At most 256 printable characters; `*` and `?` are matched literally |
+| `package_name` | string | no | | Exact name, case-sensitive |
+| `vendor` | string | no | | Part of the vendor name, any case |
+| `architecture` | string | no | all | Exact, any case. Letters, digits, `_ . + -`, at most 32 characters |
+| `os_platform` | string | no | all | A platform as Wazuh reports it (`windows`, `ubuntu`, `centos`, `darwin`) or an OS type (`windows`, `linux`, `macos`, `unix`), any case |
+| `agent_id` | string | no | all agents | Agent ID |
+| `group_by` | string | no | | `package`, `version` or `agent` |
+| `limit` | integer | no | 100 | 1–500 |
+| `offset` | integer | no | 0 | `offset + limit` at most 10,000 |
+| `coverage` | boolean | no | `true` | `false` skips the coverage figures and the Manager request |
+
+All filters are combined with AND. Without any filter the whole inventory is listed, in pages.
+
+### Result
+
+| Field | Meaning |
+|-------|---------|
+| `total_matches` | Matching inventory records in the whole fleet (one per package, architecture and agent) |
+| `affected_agents` | Distinct agents with at least one match |
+| `returned`, `offset`, `has_more` | The page returned |
+| `packages` | Records sorted by package name, then agent: `agent_id`, `agent_name`, `agent_ip`, `package_name`, `version`, `architecture`, `vendor`, `format`, `install_time`; on 5.x also `os` and `inventory_scan_time` |
+| `groups` | With `group_by`, instead of `packages`, sorted by count. `package`: `installations`, `agents` and up to 20 `versions` with their counts. `version`: one row per name and version. `agent`: `matches` per agent. Counts cover the whole fleet, not the page |
+| `total_groups` | Number of groups (`package` and `agent` only) |
+| `coverage` | `agents_in_scope`, `agents_with_inventory`, `agents_without_inventory`, the first 25 of those in `without_inventory` (`id`, `name`, `status`, `version`, `os`), and `disconnected_agents_with_inventory` |
+| `interpretation` | Present when the coverage limits what "not found" means |
+
+### Notes
+
+- **Not found is not the same as not installed.** An agent with syscollector disabled, or one that
+  has not reported yet, has no inventory and can never match. `coverage` counts those agents within
+  the scope set by `agent_id` and `os_platform`, and names the first 25. Agents that never
+  connected are not expected to have an inventory and are left out. With an OS type in
+  `os_platform`, agents known only to the Manager are placed by their platform: `windows`,
+  `darwin` as `macos`, Solaris, AIX, HP-UX and the BSDs as `unix`, anything else as `linux`.
+  When no agent matches the scope at all, `interpretation` says so instead of reporting an
+  empty search. If the Manager cannot be
+  reached the search still runs; `coverage` then has `agents_with_inventory` only and the result
+  ends with a [completeness notice](README.md#output-handling).
+- **Versions are not compared.** Version strings do not sort ("16.0.10" comes before "16.0.9"), and
+  product years are part of the name on Windows ("Microsoft Office Professional Plus 2016"). The
+  tool returns names and versions as recorded; group by `package` or `version` to see what exists,
+  then decide which are too old.
+- **The inventory is periodic**, not a live query of the host. On 5.x `inventory_scan_time` is when
+  the record last changed. The 4.x index has no time field, and its records carry no operating
+  system, so `os` is absent and `os_platform` is resolved through the system inventory index.
+  Agents listed as disconnected keep the inventory from before they disconnected.
+- Above 40,000 agents `affected_agents` and the per-group `agents` are estimates. With
+  `group_by: "version"`, records without a version are not grouped; `matches_without_version`
+  counts them.
+- Partial name and vendor matches are wildcard queries on keyword fields. An Indexer with
+  `search.allow_expensive_queries: false` refuses them, and the error says so.
+
+### Example
+
+Arguments:
+
+```json
+{"name_contains": "office", "vendor": "microsoft", "os_platform": "windows", "limit": 2}
+```
+
+Result:
+
+```text
+Installed Software:
+{
+  "data": {
+    "wazuh_major_version": 4,
+    "index": "wazuh-states-inventory-packages-*",
+    "filters": {"name_contains": "office", "vendor": "microsoft", "os_platform": "windows"},
+    "total_matches": 42,
+    "affected_agents": 18,
+    "offset": 0,
+    "returned": 2,
+    "has_more": true,
+    "packages": [
+      {"agent_id": "014", "agent_name": "fin-ws-03", "agent_ip": "192.0.2.14", "package_name": "Microsoft Office LTSC Professional Plus 2021", "version": "16.0.14332.20706", "architecture": "x86_64", "vendor": "Microsoft Corporation", "format": "win"},
+      {"agent_id": "002", "agent_name": "hr-ws-01", "agent_ip": "192.0.2.2", "package_name": "Microsoft Office Professional Plus 2016", "version": "16.0.4266.1001", "architecture": "x86_64", "vendor": "Microsoft Corporation", "format": "win"}
+    ],
+    "coverage": {
+      "agents_with_inventory": 168,
+      "agents_in_scope": 171,
+      "agents_without_inventory": 3,
+      "without_inventory": [
+        {"id": "031", "name": "lab-ws-07", "status": "active", "version": "Wazuh v4.14.12", "os": "Microsoft Windows 10 Pro"}
+      ]
+    },
+    "interpretation": "3 agent(s) in scope have no package inventory (syscollector disabled or not reported yet). For them this search says nothing: not found is not the same as not installed."
+  }
+}
+```
+
+The same question as counts, to see which products and versions exist before listing hosts:
+
+```json
+{"name_contains": "office", "vendor": "microsoft", "group_by": "package"}
+```
+
+```text
+    "groups": [
+      {"package_name": "Microsoft Office Professional Plus 2016", "installations": 11, "agents": 11, "versions": {"16.0.4266.1001": 9, "16.0.4849.1000": 2}},
+      {"package_name": "Microsoft Office LTSC Professional Plus 2021", "installations": 7, "agents": 7, "versions": {"16.0.14332.20706": 7}}
+    ]
 ```
 
 ---

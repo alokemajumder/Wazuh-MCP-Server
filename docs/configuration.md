@@ -238,7 +238,7 @@ With `REDIS_URL` set, the server starts even if Redis is unreachable. While Redi
 How tool exposure works:
 
 - **Hidden tools** are removed from `tools/list`. A `tools/call` for one returns an `isError` result: `Tool '<name>' is disabled on this server`. Scope filtering still applies to the tools that remain.
-- **Catalogue size:** the full catalogue of 61 tools is about 38 KB of JSON (39 KB with `lookup_threat_intel`) and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
+- **Catalogue size:** the full catalogue of 62 tools is about 40 KB of JSON (41 KB with `lookup_threat_intel`) and is sent to the model with every request. Trimming it helps small local models most; see [Local LLMs](LOCAL_LLM.md).
 - **External traffic:** `web_search` (`search_external_context`) and `threat_intel` (`lookup_threat_intel`, listed only when `WAZUH_THREAT_INTEL=true`) are the toolsets that send data outside your network. Vulnerability intelligence downloads two public feeds but sends nothing. Drop them for air-gapped deployments.
 - **Annotations and schemas:** every tool carries MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and a closed input schema (`additionalProperties: false`). Annotations are hints for clients; the server still enforces authorization by scope.
 
@@ -330,7 +330,7 @@ With `WAZUH_VULN_INTEL=true` the server downloads both feeds whole and looks CVE
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `WAZUH_THREAT_INTEL` | `false` | Lists `lookup_threat_intel` and allows lookups |
-| `WAZUH_THREAT_INTEL_PROVIDERS` | `virustotal` | Comma-separated: `virustotal`, `abuseipdb`, `greynoise`, `otx`. The tool asks all of them unless the caller names a subset |
+| `WAZUH_THREAT_INTEL_PROVIDERS` | `virustotal` | Comma-separated: `virustotal`, `abuseipdb`, `greynoise`, `otx`, `netapi`. The tool asks all of them unless the caller names a subset |
 | `VIRUSTOTAL_API_KEY` | *(none)* | Required when `virustotal` is listed |
 | `ABUSEIPDB_API_KEY` | *(none)* | Required when `abuseipdb` is listed |
 | `GREYNOISE_API_KEY` | *(none)* | Optional; without it the Community API allows only a few lookups a day |
@@ -341,7 +341,7 @@ With `WAZUH_VULN_INTEL=true` the server downloads both feeds whole and looks CVE
 Before you turn it on:
 
 - **VirusTotal's terms.** The free public API may not be used in commercial products or business workflows; use a premium key for that. VirusTotal shares what is looked up with its community, so do not look up indicators that identify you, your customers or a live investigation you need to keep quiet.
-- **Free-tier limits.** VirusTotal public: 4 lookups a minute, 500 a day. AbuseIPDB free: 1,000 checks a day. GreyNoise Community: 50 a week with a key (business e-mail accounts only). The cache spares these.
+- **Free-tier limits.** VirusTotal public: 4 lookups a minute, 500 a day. AbuseIPDB free: 1,000 checks a day. GreyNoise Community: 50 a week with a key (business e-mail accounts only). NetAPI: 30 checks a minute and 1,000 a day per IP address, no key. The cache spares these.
 - **What is never sent.** Non-global IP addresses (private, loopback, link-local, carrier-grade NAT, documentation and other reserved ranges), single-label names and names under the internal suffixes above, and URLs whose host is one of those or that carry a user name or password. The fragment of a URL is dropped. The tool says why it sent nothing.
 - **Audit.** Every outbound lookup is written to the audit log with the provider, type and indicator. API keys are sent only in request headers and are never logged.
 

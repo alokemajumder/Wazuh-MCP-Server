@@ -12,7 +12,7 @@ Tools in the `analysis` toolset, plus the two that send data outside the Wazuh d
 | [`get_top_security_threats`](#get_top_security_threats) | `analysis` | Rules ranked by severity, volume and spread | Indexer |
 | [`generate_security_report`](#generate_security_report) | `analysis` | Multi-section report for a daily, weekly, monthly or incident window | Manager API + Indexer |
 | [`search_external_context`](#search_external_context) | `web_search` | Web search results for an indicator or topic | You.com Search API |
-| [`lookup_threat_intel`](#lookup_threat_intel) | `threat_intel` | What external threat-intel services know about an indicator (opt-in) | VirusTotal, AbuseIPDB, GreyNoise, AlienVault OTX |
+| [`lookup_threat_intel`](#lookup_threat_intel) | `threat_intel` | What external threat-intel services know about an indicator (opt-in) | VirusTotal, AbuseIPDB, GreyNoise, AlienVault OTX, NetAPI |
 
 Only `lookup_threat_intel` queries an external threat-intelligence service, and only when an operator turns it on. `analyze_security_threat`, `get_entity_timeline`, `get_attack_chains` and `check_ioc_reputation` reflect only what your own Wazuh deployment has recorded. Conventions shared by all tools are described in the [tool reference overview](README.md).
 
@@ -621,7 +621,7 @@ Looks an IP address, domain, file hash or URL up with external threat-intelligen
 
 - **Scope:** `wazuh:read`
 - **Toolset:** `threat_intel`
-- **Data source:** VirusTotal API v3 (default); AbuseIPDB API v2, GreyNoise Community API and AlienVault OTX API v1 when listed in `WAZUH_THREAT_INTEL_PROVIDERS`. The indicator leaves your network.
+- **Data source:** VirusTotal API v3 (default); AbuseIPDB API v2, GreyNoise Community API, AlienVault OTX API v1 and the NetAPI compromised check when listed in `WAZUH_THREAT_INTEL_PROVIDERS`. The indicator leaves your network.
 - **Annotations:** `openWorldHint: true`
 
 ### Parameters
@@ -640,6 +640,7 @@ Looks an IP address, domain, file hash or URL up with external threat-intelligen
 | `abuseipdb` | yes (reports in the last 90 days) | no | no | no |
 | `greynoise` | IPv4 only | no | no | no |
 | `otx` | yes | yes (`hostname` for subdomains) | MD5, SHA-1, SHA-256 | yes |
+| `netapi` | IPv4 only | yes (a listed parent domain is named, without a verdict) | no | no |
 
 A provider that does not handle the type shows `not_supported` and is not called.
 
@@ -661,6 +662,7 @@ How provider answers become verdicts:
 | AbuseIPDB | confidence 75 or more | confidence 25–74 | reported, confidence below 25 | no reports (`not_found`) |
 | GreyNoise | classification `malicious` | | classification `benign`, or a known business service (RIOT) | seen scanning, intent unknown; not observed (`not_found`) |
 | OTX | | in community pulses | on the OTX allow list | in pulses **and** allow-listed (common for popular sites and test files); in no pulse (`not_found`) |
+| NetAPI | | on the current list, or last listed within 90 days | | last listed more than 90 days ago; only a parent domain is listed; never listed (`not_found`) |
 
 ### Notes
 

@@ -26,7 +26,7 @@ Let your Agents or an MCP client — Claude, Open WebUI backed by a local model,
 
 ## Overview
 
-- **61 tools** in 8 toolsets, plus an opt-in threat-intel lookup in a ninth: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 10 guided prompts (including SOC workflows for alert triage, incident response, brute force, IOC investigation and shift handover), 7 resources and 3 resource templates.
+- **62 tools** in 8 toolsets, plus an opt-in threat-intel lookup in a ninth: alerts, agents, vulnerabilities, threat analysis, compliance (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO 27001:2022), manager/cluster health, and active response with verification and rollback. Also 10 guided prompts (including SOC workflows for alert triage, incident response, brute force, IOC investigation and shift handover), 7 resources and 3 resource templates.
 - **Vulnerability priority:** optional CISA KEV and FIRST EPSS data on every vulnerability result, and `get_vulnerability_priorities`, which ranks every open CVE by exploitation evidence instead of CVSS alone. The feeds are downloaded whole once a day (or read from a local mirror), so CVE lookups stay on the server. `check_vulnerability_pipeline` tells "no vulnerabilities" from "not scanned".
 - **Investigation:** `get_entity_timeline` puts one IP, agent or user in time order across every field that can hold it; `get_attack_chains` ranks hosts, IPs and users by how far their alerts progress along the MITRE ATT&CK tactics.
 - **Results say when they are incomplete.** Failed shards, unreadable sources, truncation and unmapped Indexer fields end a result with a completeness notice, so missing data is not read as zero or clean. `check_index_schema` checks the fields the tools rely on.
@@ -156,16 +156,16 @@ For smaller models, expose fewer tools with `WAZUH_TOOLSETS` / `WAZUH_DISABLED_T
 
 ## Tools
 
-61 tools (62 with `WAZUH_THREAT_INTEL=true`), grouped into toolsets that can be enabled with `WAZUH_TOOLSETS` (comma-separated; default all). **R** = `wazuh:read`, **W** = `wazuh:write`.
+62 tools (63 with `WAZUH_THREAT_INTEL=true`), grouped into toolsets that can be enabled with `WAZUH_TOOLSETS` (comma-separated; default all). **R** = `wazuh:read`, **W** = `wazuh:write`.
 
 | Toolset | Count | Tools |
 |---------|-------|-------|
 | `alerts` | 5 R | `get_wazuh_alerts`, `get_wazuh_alert_summary`, `get_alerts_aggregated`, `analyze_alert_patterns`, `search_security_events` |
-| `agents` | 7 R | `get_wazuh_agents`, `get_wazuh_running_agents`, `check_agent_health`, `get_agent_processes`, `get_agent_ports`, `get_agent_packages`, `get_agent_configuration` |
+| `agents` | 8 R | `get_wazuh_agents`, `get_wazuh_running_agents`, `check_agent_health`, `get_agent_processes`, `get_agent_ports`, `get_agent_packages`, `search_installed_software` (which hosts have a package, across the fleet; needs the Indexer and Wazuh 4.13+), `get_agent_configuration` |
 | `vulnerabilities` | 5 R | `get_wazuh_vulnerabilities`, `get_wazuh_critical_vulnerabilities`, `get_wazuh_vulnerability_summary`, `get_vulnerability_priorities` (CISA KEV / FIRST EPSS ranking, off unless `WAZUH_VULN_INTEL=true`), `check_vulnerability_pipeline` (tells "no vulnerabilities" from "not scanned") |
 | `analysis` | 7 R | `analyze_security_threat`, `get_entity_timeline` (one IP, agent or user in time order), `get_attack_chains` (ATT&CK tactic progression per agent, IP or user), `check_ioc_reputation`, `perform_risk_assessment`, `get_top_security_threats`, `generate_security_report` |
 | `web_search` | 1 R | `search_external_context` — You.com web search; returns a "not enabled" result unless `YDC_API_KEY` is set |
-| `threat_intel` | 1 R | `lookup_threat_intel` — looks an IP, domain, hash or URL up with VirusTotal (default), and optionally AbuseIPDB, GreyNoise and AlienVault OTX. Listed only when `WAZUH_THREAT_INTEL=true`; private IPs and internal names are never sent |
+| `threat_intel` | 1 R | `lookup_threat_intel` — looks an IP, domain, hash or URL up with VirusTotal (default), and optionally AbuseIPDB, GreyNoise, AlienVault OTX and NetAPI. Listed only when `WAZUH_THREAT_INTEL=true`; private IPs and internal names are never sent |
 | `compliance` | 6 R | `run_compliance_check` (PCI-DSS, HIPAA, SOX, GDPR, NIST, ISO27001), `get_iso27001_dashboard`, `get_iso27001_control_detail`, `get_iso27001_gap_analysis`, `get_iso27001_alerts`, `get_sca_policy_checks` |
 | `system` | 11 R | `get_wazuh_statistics`, `get_wazuh_weekly_stats`, `get_wazuh_cluster_health`, `get_wazuh_cluster_nodes`, `get_wazuh_rules_summary`, `get_wazuh_remoted_stats`, `get_wazuh_log_collector_stats`, `search_wazuh_manager_logs`, `get_wazuh_manager_error_logs`, `validate_wazuh_connection`, `check_index_schema` — Indexer fields the tools depend on |
 | `response` — containment | 9 W | `wazuh_block_ip`, `wazuh_isolate_host`, `wazuh_kill_process`, `wazuh_disable_user`, `wazuh_quarantine_file`, `wazuh_firewall_drop`, `wazuh_host_deny`, `wazuh_active_response`, `wazuh_restart` |
@@ -365,7 +365,7 @@ Thanks to everyone who has contributed code, reviews, bug reports and design fee
 
 **Ideas and feature requests**
 
-- <img src="https://github.com/matveevandrey.png?size=48" width="24" height="24" alt=""> [@matveevandrey](https://github.com/matveevandrey) — proposed `get_agent_packages`: checking the installed version of a package on an agent against an advisory (#161)
+- <img src="https://github.com/matveevandrey.png?size=48" width="24" height="24" alt=""> [@matveevandrey](https://github.com/matveevandrey) — proposed `get_agent_packages`: checking the installed version of a package on an agent against an advisory (#161), and `search_installed_software`: the same question across the fleet (#173)
 - <img src="https://github.com/TimurSubasic.png?size=48" width="24" height="24" alt=""> [@TimurSubasic](https://github.com/TimurSubasic) — multi-cluster support through OpenSearch Cross-Cluster Search (#77)
 - <img src="https://github.com/lollko.png?size=48" width="24" height="24" alt=""> [@lollko](https://github.com/lollko) — aggregated vulnerability results for large fleets (#155), and the bug reports behind the 5.1.0 search and standalone-Manager fixes (#153, #154)
 - <img src="https://github.com/yatuk.png?size=48" width="24" height="24" alt=""> [@yatuk](https://github.com/yatuk) — rule-group filtering for alert queries (#86)

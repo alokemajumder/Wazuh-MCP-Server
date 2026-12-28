@@ -13,9 +13,10 @@ This is the one place where an indicator from your Wazuh data is sent to a third
   providers that had data flagged nothing, which is not proof the indicator is safe. Nothing
   is ever reported as "clean".
 
-Providers: VirusTotal API v3 (default), AbuseIPDB API v2, GreyNoise Community API v3, and
-AlienVault OTX DirectConnect API v1. Each is called with its own key over HTTPS; results are
-cached (WAZUH_THREAT_INTEL_CACHE_HOURS) to spare free-tier quotas.
+Providers: VirusTotal API v3 (default), AbuseIPDB API v2, GreyNoise Community API v3,
+AlienVault OTX DirectConnect API v1, and the NetAPI compromised check. Each is called over HTTPS
+with its own key (NetAPI has none); results are cached (WAZUH_THREAT_INTEL_CACHE_HOURS) to spare
+free-tier quotas.
 """
 
 import asyncio
@@ -36,20 +37,22 @@ from wazuh_mcp_server.config import _FALSE_TOKENS, _TRUE_TOKENS, ConfigurationEr
 logger = logging.getLogger(__name__)
 audit_logger = logging.getLogger("wazuh_mcp_server.audit")
 
-PROVIDERS = ("virustotal", "abuseipdb", "greynoise", "otx")
+PROVIDERS = ("virustotal", "abuseipdb", "greynoise", "otx", "netapi")
 KEY_VARS = {
     "virustotal": "VIRUSTOTAL_API_KEY",
     "abuseipdb": "ABUSEIPDB_API_KEY",
     "greynoise": "GREYNOISE_API_KEY",
     "otx": "OTX_API_KEY",
 }
-# Both answer without a key (GreyNoise Community a few lookups a day); a key raises the limits
-KEY_OPTIONAL = frozenset({"greynoise", "otx"})
+# GreyNoise and OTX answer without a key (GreyNoise Community a few lookups a day); a key raises the
+# limits. The NetAPI check takes no key at all.
+KEY_OPTIONAL = frozenset({"greynoise", "otx", "netapi"})
 BASE_URLS = {
     "virustotal": "https://www.virustotal.com/api/v3",
     "abuseipdb": "https://api.abuseipdb.com/api/v2",
     "greynoise": "https://api.greynoise.io/v3",
     "otx": "https://otx.alienvault.com/api/v1",
+    "netapi": "https://netapi.com/api-json/",
 }
 DEFAULT_INTERNAL_SUFFIXES = (
     "local",
@@ -75,6 +78,9 @@ ABUSEIPDB_SUSPICIOUS_SCORE = 25
 ABUSEIPDB_MAX_AGE_DAYS = 90
 
 PULSE_NAME_MAX = 100
+NETAPI_MAX_AGE_DAYS = 90  # an indicator last listed before that gets no verdict
+NETAPI_TEXT_MAX = 100
+NETAPI_DOMAIN_MAX = 253
 
 VERDICT_ORDER = ("malicious", "suspicious", "no_detections")
 
@@ -107,7 +113,7 @@ class ThreatIntel:
                 providers.append(name)
         if not providers:
             raise ConfigurationError("WAZUH_THREAT_INTEL_PROVIDERS lists no provider")
-        keys = {p: get(KEY_VARS[p]) for p in PROVIDERS if get(KEY_VARS[p])}
+        keys = {p: get(var) for p, var in KEY_VARS.items() if get(var)}
         if enabled:
             missing = [KEY_VARS[p] for p in providers if p not in keys and p not in KEY_OPTIONAL]
             if missing:
@@ -216,7 +222,13 @@ class ThreatIntel:
         return {"data": data}
 
     async def _one(self, provider: str, indicator_type: str, value: str) -> Dict[str, Any]:
-        handler = {"virustotal": _virustotal, "abuseipdb": _abuseipdb, "greynoise": _greynoise, "otx": _otx}[provider]
+        handler = {
+            "virustotal": _virustotal,
+            "abuseipdb": _abuseipdb,
+            "greynoise": _greynoise,
+            "otx": _otx,
+            "netapi": _netapi,
+        }[provider]
         request = handler(indicator_type, value)
         if request is None:
             return {"status": "not_supported", "detail": f"{provider} does not look up {indicator_type} indicators"}
@@ -267,7 +279,7 @@ def _status_result(provider: str, response: httpx.Response) -> Optional[Dict[str
         return {"status": "not_found", "detail": f"{provider} has no record of this indicator"}
     if status == 429:
         return {"status": "rate_limited", "detail": f"{provider} quota exhausted; try later"}
-    if status in (401, 403):
+    if status in (401, 403) and provider in KEY_VARS:
         return {"status": "error", "detail": f"{provider} rejected the API key (HTTP {status})"}
     if status >= 400:
         return {"status": "error", "detail": f"{provider} answered HTTP {status}"}
@@ -466,3 +478,62 @@ def _otx(indicator_type: str, value: str):
         return result
 
     return f"{BASE_URLS['otx']}/indicators/{section}/{path_value}/general", None, parse
+
+
+# ---------------------------------------------------------------------- NetAPI
+
+
+def _is_recent(date: str, days: int) -> bool:
+    """Whether a "2026-12-26 21:24:38 UTC" is at most so many days ago; False when it is no date."""
+    try:
+        seen = datetime.strptime(date[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc) - seen).days <= days
+
+
+def _netapi(indicator_type: str, value: str):
+    if indicator_type not in ("ip", "domain"):
+        return None
+    if indicator_type == "ip" and ipaddress.ip_address(value).version != 4:
+        return None  # the IP list holds IPv4 only
+
+    def parse(body: Dict[str, Any]) -> Dict[str, Any]:
+        listed_now = bool(body["listed_now"])
+        if not listed_now and not body["listed_ever"]:
+            return {"status": "not_found", "detail": "not on the NetAPI compromised lists"}
+        # The text fields are third-party content: strings only, and cut short
+        reason, threat_type, first_seen, last_seen = (
+            str(body.get(name) or "")[:NETAPI_TEXT_MAX]
+            for name in ("block_reason", "threat_type", "first_seen", "last_seen")
+        )
+        matched = str(body.get("matched_value") or "")
+        result: Dict[str, Any] = {
+            "status": "found",
+            "listed_now": listed_now,
+            "first_seen": first_seen or None,
+            "last_seen": last_seen or None,
+            "link": (
+                "https://netapi.com/compromised-ips/"
+                if indicator_type == "ip"
+                else "https://netapi.com/compromised-urls/"
+            ),
+        }
+        if matched.lower() != value:
+            # A listed parent says nothing about its other subdomains (shared hosting, dynamic DNS, site builders)
+            result["matched"] = matched[:NETAPI_DOMAIN_MAX] or None
+            result["detail"] = "only the parent domain is listed; no verdict"
+        elif listed_now:
+            # One list on its own does not make an indicator malicious
+            result.update(verdict="suspicious", detail="on the current list")
+        elif _is_recent(last_seen, NETAPI_MAX_AGE_DAYS):
+            result.update(verdict="suspicious", detail="listed earlier, not on the current list")
+        else:
+            result["detail"] = f"listed earlier, not seen in the last {NETAPI_MAX_AGE_DAYS} days; no verdict"
+        if reason:
+            result["detail"] += f" ({reason})"
+        if threat_type:
+            result["threat_type"] = threat_type
+        return result
+
+    return BASE_URLS["netapi"], {"method": "compromised-check", "value": value}, parse
