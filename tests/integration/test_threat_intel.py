@@ -9,7 +9,7 @@ import dataclasses
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault("AUTH_MODE", "none")
 
@@ -357,8 +357,9 @@ class TestNetAPI:
     @pytest.mark.parametrize(
         "answer,status,verdict",
         [
-            ((200, NETAPI_LISTED), "found", "malicious"),
-            ((200, {**NETAPI_LISTED, "listed_now": False}), "found", "suspicious"),
+            ((200, NETAPI_LISTED), "found", "suspicious"),
+            ((200, {**NETAPI_LISTED, "matched_value": "Evil.Example"}), "found", "suspicious"),
+            ((200, {**NETAPI_LISTED, "matched_value": None}), "found", None),
             ((200, NETAPI_CLEAR), "not_found", None),
             ((429, {"error": {"code": "rate_limited"}}), "rate_limited", None),
             ((400, {"error": {"code": "invalid_value"}}), "error", None),
@@ -387,10 +388,44 @@ class TestNetAPI:
         assert result == {"status": "error", "detail": "netapi answered HTTP 403", "checked_at": result["checked_at"]}
 
     @pytest.mark.asyncio
-    async def test_listed_parent_domain_is_shown(self, monkeypatch):
+    async def test_listed_parent_domain_gives_no_verdict(self, monkeypatch):
         Recorder({NA_HOST: (200, NETAPI_LISTED)}).install(monkeypatch)
-        result = (await _intel("netapi").lookup("domain", "login.evil.example"))["data"]["providers"]["netapi"]
+        data = (await _intel("netapi").lookup("domain", "login.evil.example"))["data"]
+        result = data["providers"]["netapi"]
+        assert data["verdict"] == "inconclusive" and "verdict" not in result
         assert result["matched"] == "evil.example" and result["threat_type"] == "related-phishing"
+        assert "only the parent domain is listed" in result["detail"]
+
+    @pytest.mark.parametrize(
+        "days,verdict", [(3, "suspicious"), (90, "suspicious"), (91, None), (800, None), (None, None)]
+    )
+    @pytest.mark.asyncio
+    async def test_old_listings_expire(self, monkeypatch, days, verdict):
+        seen = None
+        if days is not None:
+            seen = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S UTC")
+        Recorder({NA_HOST: (200, {**NETAPI_LISTED, "listed_now": False, "last_seen": seen})}).install(monkeypatch)
+        result = (await _intel("netapi").lookup("domain", "evil.example"))["data"]["providers"]["netapi"]
+        assert result["status"] == "found" and result.get("verdict") == verdict
+        assert result["first_seen"] == "2026-12-01" and result["last_seen"] == seen
+        assert result["listed_now"] is False and result["detail"].startswith("listed earlier")
+
+    @pytest.mark.asyncio
+    async def test_provider_text_is_cut_short(self, monkeypatch):
+        fields = ("block_reason", "threat_type", "first_seen", "last_seen")
+        answer = {**NETAPI_LISTED, **{name: "x" * 5000 for name in fields}, "matched_value": "y" * 5000}
+        Recorder({NA_HOST: (200, answer)}).install(monkeypatch)
+        result = (await _intel("netapi").lookup("domain", "evil.example"))["data"]["providers"]["netapi"]
+        assert all(len(result[name]) == ti.NETAPI_TEXT_MAX for name in fields[1:])
+        assert len(result["matched"]) == ti.NETAPI_DOMAIN_MAX and len(result["detail"]) < 200
+
+    @pytest.mark.asyncio
+    async def test_provider_text_is_always_a_string(self, monkeypatch):
+        answer = {**NETAPI_LISTED, "block_reason": {"a": 1}, "threat_type": ["b"], "first_seen": 20261201}
+        Recorder({NA_HOST: (200, answer)}).install(monkeypatch)
+        result = (await _intel("netapi").lookup("domain", "evil.example"))["data"]["providers"]["netapi"]
+        assert result["threat_type"] == "['b']" and result["first_seen"] == "20261201"
+        assert result["detail"] == "on the current list ({'a': 1})"
 
     @pytest.mark.parametrize(
         "itype,value", [("hash", "c" * 64), ("url", "https://evil.example/a"), ("ip", "2001:4860:4860::8888")]

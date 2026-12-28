@@ -78,6 +78,9 @@ ABUSEIPDB_SUSPICIOUS_SCORE = 25
 ABUSEIPDB_MAX_AGE_DAYS = 90
 
 PULSE_NAME_MAX = 100
+NETAPI_MAX_AGE_DAYS = 90  # an indicator last listed before that gets no verdict
+NETAPI_TEXT_MAX = 100
+NETAPI_DOMAIN_MAX = 253
 
 VERDICT_ORDER = ("malicious", "suspicious", "no_detections")
 
@@ -480,6 +483,15 @@ def _otx(indicator_type: str, value: str):
 # ---------------------------------------------------------------------- NetAPI
 
 
+def _is_recent(date: str, days: int) -> bool:
+    """Whether a "2026-12-26 21:24:38 UTC" is at most so many days ago; False when it is no date."""
+    try:
+        seen = datetime.strptime(date[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc) - seen).days <= days
+
+
 def _netapi(indicator_type: str, value: str):
     if indicator_type not in ("ip", "domain"):
         return None
@@ -490,26 +502,38 @@ def _netapi(indicator_type: str, value: str):
         listed_now = bool(body["listed_now"])
         if not listed_now and not body["listed_ever"]:
             return {"status": "not_found", "detail": "not on the NetAPI compromised lists"}
-        reason = body.get("block_reason")
+        # The text fields are third-party content: strings only, and cut short
+        reason, threat_type, first_seen, last_seen = (
+            str(body.get(name) or "")[:NETAPI_TEXT_MAX]
+            for name in ("block_reason", "threat_type", "first_seen", "last_seen")
+        )
+        matched = str(body.get("matched_value") or "")
         result: Dict[str, Any] = {
             "status": "found",
-            "verdict": "malicious" if listed_now else "suspicious",
-            "detail": ("on the current list" if listed_now else "listed earlier, not on the current list")
-            + (f" ({reason})" if reason else ""),
             "listed_now": listed_now,
-            "first_seen": body.get("first_seen"),
-            "last_seen": body.get("last_seen"),
+            "first_seen": first_seen or None,
+            "last_seen": last_seen or None,
             "link": (
                 "https://netapi.com/compromised-ips/"
                 if indicator_type == "ip"
                 else "https://netapi.com/compromised-urls/"
             ),
         }
-        if body.get("threat_type"):
-            result["threat_type"] = body["threat_type"]
-        matched = body.get("matched_value")
-        if matched and matched != value:
-            result["matched"] = matched  # the listed parent domain
+        if matched.lower() != value:
+            # A listed parent says nothing about its other subdomains (shared hosting, dynamic DNS, site builders)
+            result["matched"] = matched[:NETAPI_DOMAIN_MAX] or None
+            result["detail"] = "only the parent domain is listed; no verdict"
+        elif listed_now:
+            # One list on its own does not make an indicator malicious
+            result.update(verdict="suspicious", detail="on the current list")
+        elif _is_recent(last_seen, NETAPI_MAX_AGE_DAYS):
+            result.update(verdict="suspicious", detail="listed earlier, not on the current list")
+        else:
+            result["detail"] = f"listed earlier, not seen in the last {NETAPI_MAX_AGE_DAYS} days; no verdict"
+        if reason:
+            result["detail"] += f" ({reason})"
+        if threat_type:
+            result["threat_type"] = threat_type
         return result
 
     return BASE_URLS["netapi"], {"method": "compromised-check", "value": value}, parse

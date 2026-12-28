@@ -640,7 +640,7 @@ Looks an IP address, domain, file hash or URL up with external threat-intelligen
 | `abuseipdb` | yes (reports in the last 90 days) | no | no | no |
 | `greynoise` | IPv4 only | no | no | no |
 | `otx` | yes | yes (`hostname` for subdomains) | MD5, SHA-1, SHA-256 | yes |
-| `netapi` | IPv4 only | yes (also finds a listed parent domain) | no | no |
+| `netapi` | IPv4 only | yes (a listed parent domain is named, without a verdict) | no | no |
 
 A provider that does not handle the type shows `not_supported` and is not called.
 
@@ -662,7 +662,7 @@ How provider answers become verdicts:
 | AbuseIPDB | confidence 75 or more | confidence 25–74 | reported, confidence below 25 | no reports (`not_found`) |
 | GreyNoise | classification `malicious` | | classification `benign`, or a known business service (RIOT) | seen scanning, intent unknown; not observed (`not_found`) |
 | OTX | | in community pulses | on the OTX allow list | in pulses **and** allow-listed (common for popular sites and test files); in no pulse (`not_found`) |
-| NetAPI | on the current list | listed earlier: an IP within 30 days, a domain at any time | | never listed (`not_found`) |
+| NetAPI | | on the current list, or last listed within 90 days | | last listed more than 90 days ago; only a parent domain is listed; never listed (`not_found`) |
 
 ### Notes
 
