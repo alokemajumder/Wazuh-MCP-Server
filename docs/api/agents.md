@@ -349,7 +349,7 @@ Returns the syscollector service inventory for one agent: Windows services, syst
 
 - Wazuh collects services from 4.14.0. On an older 4.x Manager the endpoint does not exist and the tool returns an error that says so. The agent must also be 4.14 or later to report them.
 - Records are nested: `service` (`name`, `description`, `state`, `sub_state`, `start_type`, `enabled`, `type`, `exit_code` and others), `process` (`pid`, `executable`, `user_name`) and `file.path`. Which fields are filled depends on the operating system.
-- On 4.x the endpoint has no filter parameters, so the filters are sent as a `q` query (`service.name=W3SVC;service.state=RUNNING`). `q` accepts letters, digits, spaces and `. - _` in a value, which is why a name such as `user@1000.service` cannot be an exact filter; search for a part of it.
+- On 4.x the endpoint has no filter parameters, so the filters are sent as a `q` query (`service.name=W3SVC;service.state=RUNNING`). The tool accepts letters, digits, spaces and `. - _` in these filters, the characters every supported Manager takes in `q`; for a name with others, such as `user@1000.service`, search for a part of it.
 - `name_contains` ignores case on 5.x. On 4.x it is the Manager's `~` operator.
 - `page` and `select` work as in [`get_agent_processes`](#get_agent_processes).
 - It is the periodic inventory: a service stopped since the last scan still shows its old state. `scan.time` is when the record was taken.
