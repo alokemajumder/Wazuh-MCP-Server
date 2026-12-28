@@ -19,7 +19,7 @@ Agent IDs are 1 to 5 digits and are zero-padded to three digits (`"3"` becomes `
 
 ## get_wazuh_agents
 
-Returns agents from the Manager API, optionally filtered by ID or status.
+Returns agents from the Manager API, optionally filtered by ID, status, OS platform, group or name, one page at a time.
 
 - **Scope:** `wazuh:read`
 - **Data source:** Manager API, `GET /agents`
@@ -30,11 +30,18 @@ Returns agents from the Manager API, optionally filtered by ID or status.
 |------|------|----------|---------|-------------|
 | `agent_id` | string | no | none | Agent ID; sent as `agents_list` |
 | `status` | string | no | none | `active`, `disconnected`, `never_connected`, `pending` |
+| `os_platform` | string | no | none | Platform as the Manager reports it (`windows`, `ubuntu`, `centos`, `darwin`); letters, digits, `. - _` |
+| `group` | string | no | none | Agent group name |
+| `name` | string | no | none | Exact agent name |
 | `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip |
+| `select` | array of strings | no | all fields | Field names, e.g. `["id", "name", "status", "os.name"]` |
 
 ### Notes
 
-- The Manager API response is returned unchanged: `data.affected_items` holds full agent records (`id`, `name`, `ip`, `status`, `os`, `version`, `lastKeepAlive`, `dateAdd`, `group`, `node_name` and other fields reported by the Manager), and `data.total_affected_items` is the Manager's total.
+- `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small.
+- Otherwise the Manager API response is returned unchanged: `data.affected_items` holds full agent records (`id`, `name`, `ip`, `status`, `os`, `version`, `lastKeepAlive`, `dateAdd`, `group`, `node_name` and other fields reported by the Manager), and `data.total_affected_items` is the Manager's total.
 
 ### Example
 
@@ -180,20 +187,33 @@ Agent Health:
 
 ## get_agent_processes
 
-Returns the syscollector process inventory for one agent.
+Returns the syscollector process inventory for one agent, one page at a time, optionally filtered.
 
 - **Scope:** `wazuh:read`
-- **Data source:** Manager API, `GET /syscollector/{agent_id}/processes`
+- **Data source:** Manager API, `GET /syscollector/{agent_id}/processes` (Wazuh 4.x); Indexer, `wazuh-states-inventory-processes` (Wazuh 5.x)
 
 ### Parameters
 
 | Name | Type | Required | Default | Constraints |
 |------|------|----------|---------|-------------|
 | `agent_id` | string | yes | | Agent ID |
+| `name` | string | no | | Exact process name, e.g. `w3wp.exe`. Letters, digits, spaces and `, - . + : _` |
+| `name_contains` | string | no | | Part of the name, any case. Letters, digits, spaces and `. - _` |
+| `pid` | integer | no | | Process ID |
+| `ppid` | integer | no | | Parent process ID |
+| `state` | string | no | | State as recorded, e.g. `S`, `R` |
+| `euser` | string | no | | Effective user. Wazuh 4.x only; 5.x does not record it and the call is refused |
 | `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip. On 5.x `offset + limit` may not exceed 10,000 |
+| `select` | array of strings | no | all fields | Field names, e.g. `["name", "pid", "ppid", "cmd", "scan.time"]` |
 
 ### Notes
 
+- `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small.
+- A busy server can hold more processes than one call returns (the limit is 1000). Without paging the rest was unreachable; `page.total_matches` shows how many there are.
+- The character limits on `name` and `name_contains` are the ones the 4.x Manager API accepts. For a name with other characters, such as parentheses, search for a part of it with `name_contains`.
+- To find which agents run a process, this tool needs one call per agent.
 - Syscollector is a periodic inventory, not a live process list. Each record's `scan.time` shows when it was collected.
 - The syscollector module must be enabled on the agent. On 4.x the Manager API response is returned unchanged. On 5.x the records are built from `wazuh-states-inventory-processes` with the same field names where 5.0 has the data (no `euser`, `vm_size` or `resident`).
 
@@ -239,20 +259,28 @@ Agent Processes:
 
 ## get_agent_ports
 
-Returns the syscollector network-port inventory for one agent.
+Returns the syscollector network-port inventory for one agent, one page at a time, optionally filtered.
 
 - **Scope:** `wazuh:read`
-- **Data source:** Manager API, `GET /syscollector/{agent_id}/ports`
+- **Data source:** Manager API, `GET /syscollector/{agent_id}/ports` (Wazuh 4.x); Indexer, `wazuh-states-inventory-ports` (Wazuh 5.x)
 
 ### Parameters
 
 | Name | Type | Required | Default | Constraints |
 |------|------|----------|---------|-------------|
 | `agent_id` | string | yes | | Agent ID |
+| `protocol` | string | no | | e.g. `tcp`, `udp`, `tcp6` |
+| `local_port` | integer | no | | 0 to 65535 |
+| `state` | string | no | | e.g. `listening` |
+| `process` | string | no | | Exact name of the owning process |
 | `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip. On 5.x `offset + limit` may not exceed 10,000 |
+| `select` | array of strings | no | all fields | Field names, e.g. `["local.port", "protocol", "process"]` |
 
 ### Notes
 
+- `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small.
 - Like processes, ports come from the periodic syscollector inventory. On 4.x the Manager API response is returned unchanged; on 5.x the records are built from `wazuh-states-inventory-ports` in the same shape.
 
 ### Example

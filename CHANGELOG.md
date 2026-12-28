@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Paging, filters and field selection on `get_agent_processes`, `get_agent_ports` and `get_wazuh_agents`** (#221). All three take `offset` and `select`, and return a `page` object (`total_matches`, `returned`, `offset`, `has_more`, `next_offset`), so an inventory larger than one call can be read to the end. `get_agent_processes` filters by `name`, `name_contains`, `pid`, `ppid`, `state` and `euser`; `get_agent_ports` by `protocol`, `local_port`, `state` and `process`; `get_wazuh_agents` by `os_platform`, `group` and `name`. Filters are applied by the Manager (4.x) or the Indexer (5.x) before paging. Existing calls return what they did, plus `page`. On 5.x the process and port records now come back sorted by PID and by port.
 - **Wazuh 4.14.12 support.** The supported range is now 4.8.0 – 4.14.12 and 5.0.0. The 4.14.12 API specification differs from 4.14.11 only in example values, so nothing in the server changes. `WAZUH_COMPATIBILITY.md` notes what the release changes in vulnerability findings and package inventory.
 
 ### Fixed
