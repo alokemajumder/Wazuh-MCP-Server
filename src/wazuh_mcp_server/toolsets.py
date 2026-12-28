@@ -32,6 +32,7 @@ TOOLSETS: Dict[str, FrozenSet[str]] = {
             "get_agent_ports",
             "get_agent_packages",
             "search_installed_software",
+            "search_process_inventory",
             "get_agent_configuration",
         }
     ),

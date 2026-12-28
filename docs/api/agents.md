@@ -1,6 +1,6 @@
 # Agents
 
-Tools in the `agents` toolset. On Wazuh 4.x they read from the Wazuh Manager API and do not need the Indexer, except `search_installed_software`, which reads the package inventory index on both versions. On Wazuh 5.x the process, port and package inventories come from the Indexer (`wazuh-states-inventory-*`), because 5.0 removed the syscollector endpoints.
+Tools in the `agents` toolset. On Wazuh 4.x they read from the Wazuh Manager API and do not need the Indexer, except `search_installed_software` and `search_process_inventory`, which read the inventory indices on both versions. On Wazuh 5.x the process, port and package inventories come from the Indexer (`wazuh-states-inventory-*`), because 5.0 removed the syscollector endpoints.
 
 | Tool | Purpose | Manager API endpoint |
 |------|---------|----------------------|
@@ -11,6 +11,7 @@ Tools in the `agents` toolset. On Wazuh 4.x they read from the Wazuh Manager API
 | [`get_agent_ports`](#get_agent_ports) | Open-port inventory for one agent | `GET /syscollector/{agent_id}/ports` |
 | [`get_agent_packages`](#get_agent_packages) | Installed version of one package on one agent | `GET /syscollector/{agent_id}/packages` |
 | [`search_installed_software`](#search_installed_software) | Which agents have a package, across the fleet | none (Indexer); `GET /agents` for coverage |
+| [`search_process_inventory`](#search_process_inventory) | Which agents run a process, across the fleet | none (Indexer); `GET /agents` for coverage |
 | [`get_agent_configuration`](#get_agent_configuration) | Agent group configuration | `GET /agents`, `GET /groups/{group}/configuration` |
 
 Agent IDs are 1 to 5 digits and are zero-padded to three digits (`"3"` becomes `"003"`). Conventions shared by all tools are described in the [tool reference overview](README.md).
@@ -473,6 +474,79 @@ The same question as counts, to see which products and versions exist before lis
       {"package_name": "Microsoft Office Professional Plus 2016", "installations": 11, "agents": 11, "versions": {"16.0.4266.1001": 9, "16.0.4849.1000": 2}},
       {"package_name": "Microsoft Office LTSC Professional Plus 2021", "installations": 7, "agents": 7, "versions": {"16.0.14332.20706": 7}}
     ]
+```
+
+---
+
+## search_process_inventory
+
+Searches the process inventory of every agent in one Indexer query: which hosts run a process
+matching a name or a command line. Use it for fleet questions ("which servers run w3wp.exe?");
+for the full process list of one agent use [`get_agent_processes`](#get_agent_processes).
+
+- **Scope:** `wazuh:read`
+- **Data source:** Indexer, `wazuh-states-inventory-processes-*` (Wazuh 4.13 and later) or
+  `wazuh-states-inventory-processes` (Wazuh 5.x); on 4.x with `os_platform` also
+  `wazuh-states-inventory-system-*`. Manager API `GET /agents` for the coverage figures.
+- **Requires:** `WAZUH_INDEXER_HOST`. Wazuh 4.12 and older have no inventory index; the tool
+  returns an error there instead of asking the Manager once per agent.
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `name` | string | no | | Exact process name, case-sensitive, e.g. `w3wp.exe` |
+| `name_contains` | string | no | | Part of the name, any case |
+| `command_line_contains` | string | no | | Part of the command line, any case, e.g. `-EncodedCommand` |
+| `os_platform` | string | no | | Platform as Wazuh reports it (`windows`, `ubuntu`, `darwin`) or OS type (`linux`, `macos`) |
+| `agent_id` | string | no | all agents | Agent ID |
+| `group_by` | string | no | | `process` or `agent`: counts for the whole fleet instead of records |
+| `limit` | integer | no | `100` | 1 to 500 |
+| `offset` | integer | no | `0` | `offset + limit` at most 10,000 |
+| `coverage` | boolean | no | `true` | Report agents in scope without a process inventory |
+
+Text filters take up to 256 characters without control characters. All filters are combined with AND; with none, the tool lists the whole inventory.
+
+### Notes
+
+- **It is an inventory, not a live view.** Syscollector scans on an interval (one hour by default). A process started since the last scan is missing, and one that has exited is still listed. A short-lived process may never appear. For "is it running now" on one host, this is the last scan's answer.
+- `coverage` works as in [`search_installed_software`](#search_installed_software): `agents_in_scope`, `agents_with_inventory` and up to 25 agents without one. For those agents nothing was searched, so "not found" does not mean "not running"; `interpretation` says so in words.
+- `group_by: "process"` returns, per process name, the number of instances and agents and up to 50 agent names (`agent_names_not_listed` when there are more). Names differing only in case (`w3wp.exe`, `W3WP.EXE`) are separate groups.
+- `group_by: "agent"` returns the number of matching processes per agent, which is the short answer to "which hosts run it".
+- Records carry `agent_id`, `agent_name`, `agent_ip`, `name`, `pid`, `ppid`, `command_line` (first 500 characters), `state` and `start_time` where recorded. On 5.x also `os` and `inventory_scan_time`. The index holds no user.
+- The 4.x index does not limit the length of `process.command_line`; the 5.x one does not index command lines longer than 4,096 characters, so `command_line_contains` cannot find those.
+- Partial matches are wildcard queries (`*text*`) and cost more than exact ones on a large fleet. Prefer `name` when the exact name is known.
+
+### Example
+
+Which Windows hosts run IIS worker processes:
+
+```json
+{"name_contains": "w3wp", "os_platform": "windows", "group_by": "agent"}
+```
+
+```text
+Process Inventory:
+{
+  "data": {
+    "wazuh_major_version": 4,
+    "index": "wazuh-states-inventory-processes-*",
+    "filters": {"name_contains": "w3wp", "os_platform": "windows"},
+    "total_matches": 54,
+    "affected_agents": 7,
+    "offset": 0,
+    "group_by": "agent",
+    "returned": 7,
+    "has_more": false,
+    "total_groups": 7,
+    "groups": [
+      {"agent_id": "012", "agent_name": "WEB-01", "matches": 14},
+      {"agent_id": "013", "agent_name": "WEB-02", "matches": 12}
+    ],
+    "coverage": {"agents_in_scope": 172, "agents_with_inventory": 170, "agents_without_inventory": 2, "without_inventory": [{"id": "044", "name": "WIN-OLD", "status": "disconnected"}, {"id": "171", "name": "WIN-NEW", "status": "never_connected"}]},
+    "interpretation": "2 agent(s) in scope have no process inventory (syscollector disabled or not reported yet). For them this search says nothing: not found is not the same as not running."
+  }
+}
 ```
 
 ---

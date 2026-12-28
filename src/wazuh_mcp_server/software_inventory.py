@@ -25,7 +25,7 @@ v5.0.0 `templates/states/inventory-packages.json`.
 
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from wazuh_mcp_server import completeness
 from wazuh_mcp_server.api import wcs
@@ -140,16 +140,7 @@ def build_body(
         "agents": {"cardinality": {"field": f["id"], "precision_threshold": AGENT_PRECISION}},
     }
     if coverage:
-        # Agents in scope that have any inventory at all, whatever the package filters are
-        aggs["scope"] = {
-            "global": {},
-            "aggs": {
-                "in_scope": {
-                    "filter": {"bool": {"filter": scope}},
-                    "aggs": {"agents": {"terms": {"field": f["id"], "size": MAX_AGENTS}}},
-                }
-            },
-        }
+        aggs["scope"] = scope_aggregation(v5, scope)
     body: Dict[str, Any] = {
         "query": {"bool": {"filter": scope + package}},
         "track_total_hits": True,
@@ -324,7 +315,9 @@ async def _coverage(
     return coverage
 
 
-def _interpretation(total: int, coverage: Dict[str, Any], scope: Dict[str, Any]) -> Optional[str]:
+def _interpretation(
+    total: int, coverage: Dict[str, Any], scope: Dict[str, Any], what: str = "package", absent: str = "installed"
+) -> Optional[str]:
     missing = coverage.get("agents_without_inventory")
     notes: List[str] = []
     if coverage.get("agents_in_scope") == 0:
@@ -335,8 +328,8 @@ def _interpretation(total: int, coverage: Dict[str, Any], scope: Dict[str, Any])
         )
     if missing:
         notes.append(
-            f"{missing} agent(s) in scope have no package inventory (syscollector disabled or not reported yet). "
-            "For them this search says nothing: not found is not the same as not installed."
+            f"{missing} agent(s) in scope have no {what} inventory (syscollector disabled or not reported yet). "
+            f"For them this search says nothing: not found is not the same as not {absent}."
         )
     elif "agents_in_scope" not in coverage:
         notes.append("Agents without an inventory could not be determined; not found may mean not inventoried.")
@@ -344,8 +337,64 @@ def _interpretation(total: int, coverage: Dict[str, Any], scope: Dict[str, Any])
     if stale:
         notes.append(f"{stale} agent(s) are disconnected; their inventory is from before they disconnected.")
     if not notes and total == 0:
-        notes.append("Every agent in scope has a package inventory, and none of them has a matching package.")
+        notes.append(f"Every agent in scope has a {what} inventory, and none of them has a matching {what}.")
     return " ".join(notes) or None
+
+
+async def scope_filter(
+    indexer, v5: bool, agent_id: Optional[str], os_platform: Optional[str]
+) -> Tuple[List[Dict[str, Any]], Optional[Set[str]]]:
+    """The clauses that select agents, and on 4.x the agents the system inventory puts on os_platform."""
+    f = _fields(v5)
+    scope: List[Dict[str, Any]] = []
+    platform_agents: Optional[Set[str]] = None
+    if agent_id:
+        scope.append({"term": {f["id"]: agent_id}})
+    if os_platform:
+        if v5:
+            scope.append(_platform_clause(f["os"], os_platform))
+        else:
+            platform_agents = set(await _platform_agents_v4(indexer, os_platform))
+            scope.append({"terms": {f["id"]: sorted(platform_agents)}})
+    return scope, platform_agents
+
+
+def scope_aggregation(v5: bool, scope: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Agents in scope that have any record in the index, whatever the other filters are."""
+    return {
+        "global": {},
+        "aggs": {
+            "in_scope": {
+                "filter": {"bool": {"filter": scope}},
+                "aggs": {"agents": {"terms": {"field": _fields(v5)["id"], "size": MAX_AGENTS}}},
+            }
+        },
+    }
+
+
+async def coverage_report(
+    client,
+    aggs: Dict[str, Any],
+    total: int,
+    agent_id: Optional[str],
+    os_platform: Optional[str],
+    platform_agents: Optional[Set[str]],
+    what: str = "package",
+    absent: str = "installed",
+) -> Dict[str, Any]:
+    """`coverage`, and `interpretation` when the coverage limits what "not found" means."""
+    in_scope = ((aggs.get("scope") or {}).get("in_scope") or {}).get("agents") or {}
+    with_inventory = {str(b.get("key")) for b in in_scope.get("buckets") or []}
+    report: Dict[str, Any] = {
+        "coverage": await _coverage(
+            client, with_inventory, bool(in_scope.get("sum_other_doc_count")), agent_id, os_platform, platform_agents
+        )
+    }
+    asked = {k: v for k, v in (("os_platform", os_platform), ("agent_id", agent_id)) if v}
+    note = _interpretation(total, report["coverage"], asked, what, absent)
+    if note:
+        report["interpretation"] = note
+    return report
 
 
 async def search_software(
@@ -367,16 +416,7 @@ async def search_software(
     f = _fields(v5)
     index = wcs.INVENTORY_INDEX["packages"] if v5 else V4_PACKAGES_INDEX
 
-    scope: List[Dict[str, Any]] = []
-    platform_agents: Optional[Set[str]] = None
-    if agent_id:
-        scope.append({"term": {f["id"]: agent_id}})
-    if os_platform:
-        if v5:
-            scope.append(_platform_clause(f["os"], os_platform))
-        else:
-            platform_agents = set(await _platform_agents_v4(indexer, os_platform))
-            scope.append({"terms": {f["id"]: sorted(platform_agents)}})
+    scope, platform_agents = await scope_filter(indexer, v5, agent_id, os_platform)
     package: List[Dict[str, Any]] = []
     if package_name:
         package.append({"term": {"package.name": package_name}})
@@ -435,13 +475,5 @@ async def search_software(
         result.update(returned=len(rows), has_more=offset + len(rows) < total, packages=rows)
 
     if coverage:
-        in_scope = ((aggs.get("scope") or {}).get("in_scope") or {}).get("agents") or {}
-        with_inventory = {str(b.get("key")) for b in in_scope.get("buckets") or []}
-        result["coverage"] = await _coverage(
-            client, with_inventory, bool(in_scope.get("sum_other_doc_count")), agent_id, os_platform, platform_agents
-        )
-        asked = {k: v for k, v in (("os_platform", os_platform), ("agent_id", agent_id)) if v}
-        note = _interpretation(total, result["coverage"], asked)
-        if note:
-            result["interpretation"] = note
+        result.update(await coverage_report(client, aggs, total, agent_id, os_platform, platform_agents))
     return {"data": result}

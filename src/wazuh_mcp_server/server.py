@@ -41,6 +41,8 @@ from wazuh_mcp_server.entity_timeline import clean_entity
 from wazuh_mcp_server.gcf_format import render_result
 from wazuh_mcp_server.index_schema import check_index_schema
 from wazuh_mcp_server.monitoring import ACTIVE_CONNECTIONS, setup_monitoring_middleware
+from wazuh_mcp_server.process_inventory import GROUPS as PROCESS_GROUPS
+from wazuh_mcp_server.process_inventory import search_processes
 from wazuh_mcp_server.resilience import GracefulShutdown
 from wazuh_mcp_server.security import (
     MAX_JSON_DEPTH,
@@ -2087,6 +2089,7 @@ READ_SCOPE_TOOLS = frozenset(
         "get_agent_ports",
         "get_agent_packages",
         "search_installed_software",
+        "search_process_inventory",
         "get_agent_configuration",
         "get_wazuh_vulnerabilities",
         "get_wazuh_critical_vulnerabilities",
@@ -2510,6 +2513,54 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                         "enum": ["package", "version", "agent"],
                         "description": "Return counts for the whole fleet instead of records: per package name "
                         "(with its versions), per name and version, or per agent",
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records or groups (offset + limit at most 10000)",
+                    },
+                    "coverage": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Also report agents in scope without an inventory (one Manager agent listing)",
+                    },
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "search_process_inventory",
+            "description": (
+                "Search the process inventory of every agent in one call: which hosts run a process matching a "
+                "name (exact, or partial and case-insensitive) or a command line. Returns one record per process "
+                "with agent, PID, parent PID and command line, or counts grouped by process name or agent, plus how "
+                "many agents in scope have no process inventory (for those, not found does not mean not running). "
+                "It is the periodic syscollector inventory, not a live process list. Needs the process inventory "
+                "index (Wazuh 4.13 or later) and WAZUH_INDEXER_HOST. For all processes of one agent use "
+                "get_agent_processes"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Exact process name (case-sensitive), e.g. 'w3wp.exe'"},
+                    "name_contains": {"type": "string", "description": "Part of the process name, any case"},
+                    "command_line_contains": {
+                        "type": "string",
+                        "description": "Part of the command line, any case, e.g. '-EncodedCommand'",
+                    },
+                    "os_platform": {
+                        "type": "string",
+                        "description": "Only agents on this OS: a platform as Wazuh reports it (windows, ubuntu, "
+                        "centos, darwin) or an OS type (linux, macos)",
+                    },
+                    "agent_id": {"type": "string", "description": "Only this agent (default: all agents)"},
+                    "group_by": {
+                        "type": "string",
+                        "enum": ["process", "agent"],
+                        "description": "Return counts for the whole fleet instead of records: per process name "
+                        "(with the agents running it) or per agent",
                     },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
                     "offset": {
@@ -3719,6 +3770,43 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             )
             _success = True
             return _tool_result(f"Installed Software:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "search_process_inventory":
+            filters = {
+                name: validate_package_name(arguments.get(name), param_name=name)
+                for name in ("name", "name_contains", "command_line_contains")
+            }
+            os_platform = arguments.get("os_platform") or None
+            if os_platform is not None and not (
+                isinstance(os_platform, str) and _re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", os_platform)
+            ):
+                raise ToolValidationError(
+                    "os_platform", "invalid os_platform", "Provide e.g. 'windows', 'ubuntu' or 'linux'"
+                )
+            group_by = arguments.get("group_by") or None
+            if group_by is not None and group_by not in PROCESS_GROUPS:
+                raise ToolValidationError("group_by", f"invalid value '{group_by}'", "Use process or agent")
+            limit = validate_limit(arguments.get("limit"), max_val=500)
+            offset = validate_limit(
+                arguments.get("offset"), min_val=0, max_val=SOFTWARE_MAX_WINDOW - limit, default=0, param_name="offset"
+            )
+            if getattr(wazuh_client, "_indexer_client", None) is None:
+                raise IndexerNotConfiguredError(
+                    "search_process_inventory reads the process inventory from the Wazuh Indexer. Set "
+                    "WAZUH_INDEXER_HOST, WAZUH_INDEXER_USER and WAZUH_INDEXER_PASS."
+                )
+            result = await search_processes(
+                wazuh_client,
+                os_platform=os_platform,
+                agent_id=validate_agent_id(arguments.get("agent_id")),
+                group_by=group_by,
+                limit=limit,
+                offset=offset,
+                coverage=validate_boolean(arguments.get("coverage"), default=True, param_name="coverage"),
+                **filters,
+            )
+            _success = True
+            return _tool_result(f"Process Inventory:\n{json.dumps(result, indent=2, default=str)}")
 
         elif tool_name == "get_agent_configuration":
             agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
