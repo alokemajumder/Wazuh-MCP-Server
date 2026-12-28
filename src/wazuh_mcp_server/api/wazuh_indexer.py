@@ -1113,6 +1113,40 @@ class WazuhIndexerClient:
         result.pop("aggregations", None)
         return {**result, "index": index}
 
+    async def search_state_index(self, index: str, body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Run `body` on a state index, or None when no such index is visible to this account.
+
+        A missing index is an answer here, as in _agent_counts: a 5.x alias answers 404 and a 4.x
+        wildcard that matches nothing answers with zero shards.
+        """
+        await self._ensure_initialized()
+        response = await self.client.post(
+            f"{self.base_url}/{self._qualified(index)}/_search",
+            params={"ignore_unavailable": "true", "allow_no_indices": "true"},
+            json=body,
+            headers={"Content-Type": "application/json"},
+        )
+        if response.status_code == 404:
+            return None
+        if response.status_code in (401, 403):
+            raise ValueError(
+                f"The Indexer account may not read {index} (HTTP {response.status_code}). "
+                "Check WAZUH_INDEXER_USER and its index permissions."
+            )
+        if response.status_code >= 400:
+            try:
+                reason = str(((response.json().get("error") or {}).get("root_cause") or [{}])[0].get("reason") or "")
+            except (ValueError, AttributeError, IndexError, TypeError):
+                reason = ""
+            raise ValueError(
+                f"Indexer query on {index} failed: HTTP {response.status_code}"
+                + (f" ({reason[:200]})" if reason else "")
+            )
+        data = response.json()
+        if not ((data.get("_shards") or {}).get("total") or 0):
+            return None
+        return self._note_partial(index, data)
+
     async def get_vulnerabilities(
         self,
         agent_id: Optional[str] = None,

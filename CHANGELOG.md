@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`search_installed_software`** (#173): which agents have software matching a name, vendor, architecture or OS, in one Indexer query for the whole fleet. Partial names are case-insensitive, results page with `limit` and `offset`, and `group_by` returns fleet-wide counts per package, version or agent. The result also counts the agents in scope that have no package inventory, so "not found" is not read as "not installed". Reads `wazuh-states-inventory-packages*`, which Wazuh writes from 4.13 on; needs `WAZUH_INDEXER_HOST`. See [agents](docs/api/agents.md#search_installed_software).
 - **Kubernetes example.** `deploy/kubernetes/` has Kustomize manifests for a single instance: a non-root Deployment with a read-only root filesystem, liveness on `/health` and readiness on `/ready`, a ConfigMap, a Secret, a ClusterIP Service and an optional Ingress with TLS. See [Operations](docs/OPERATIONS.md#kubernetes) (#180).
 - Grafana dashboard for the Prometheus metrics at `/metrics` (`deploy/grafana/wazuh-mcp-server.json`): request and error rate by endpoint, latency percentiles, tool calls, connections, sessions, cache hit ratio, and memory against `MAX_MEMORY_MB`. See [Grafana dashboard](docs/OPERATIONS.md#grafana-dashboard).
 

@@ -82,6 +82,9 @@ from wazuh_mcp_server.session_store import (
     SessionStoreUnavailable,
     create_session_store,
 )
+from wazuh_mcp_server.software_inventory import GROUPS as SOFTWARE_GROUPS
+from wazuh_mcp_server.software_inventory import MAX_WINDOW as SOFTWARE_MAX_WINDOW
+from wazuh_mcp_server.software_inventory import search_software
 from wazuh_mcp_server.threat_intel import ThreatIntel
 from wazuh_mcp_server.toolsets import tool_annotations
 from wazuh_mcp_server.vuln_intel import DISABLED_MESSAGE as VULN_INTEL_DISABLED
@@ -2076,6 +2079,7 @@ READ_SCOPE_TOOLS = frozenset(
         "get_agent_processes",
         "get_agent_ports",
         "get_agent_packages",
+        "search_installed_software",
         "get_agent_configuration",
         "get_wazuh_vulnerabilities",
         "get_wazuh_critical_vulnerabilities",
@@ -2462,6 +2466,58 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                     },
                 },
                 "required": ["agent_id", "package_name"],
+            },
+        },
+        {
+            "name": "search_installed_software",
+            "description": (
+                "Search the installed-software inventory of every agent in one call: which hosts have packages "
+                "matching a name (partial, case-insensitive), vendor, architecture or OS. Returns one record per "
+                "installation with agent, version and vendor, or counts grouped by package, version or agent, plus "
+                "how many agents in scope have no inventory at all (for those, not found does not mean not "
+                "installed). Versions are returned as recorded; compare them yourself. Needs the package inventory "
+                "index (Wazuh 4.13 or later) and WAZUH_INDEXER_HOST. For one known package on one agent use "
+                "get_agent_packages"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name_contains": {
+                        "type": "string",
+                        "description": "Part of the package name, any case, e.g. 'office' or 'openssl'",
+                    },
+                    "package_name": {
+                        "type": "string",
+                        "description": "Exact package name (case-sensitive), instead of or with name_contains",
+                    },
+                    "vendor": {"type": "string", "description": "Part of the vendor name, any case, e.g. 'microsoft'"},
+                    "architecture": {"type": "string", "description": "Only this architecture, e.g. 'x86_64', 'amd64'"},
+                    "os_platform": {
+                        "type": "string",
+                        "description": "Only agents on this OS: a platform as Wazuh reports it (windows, ubuntu, "
+                        "centos, darwin) or an OS type (linux, macos)",
+                    },
+                    "agent_id": {"type": "string", "description": "Only this agent (default: all agents)"},
+                    "group_by": {
+                        "type": "string",
+                        "enum": ["package", "version", "agent"],
+                        "description": "Return counts for the whole fleet instead of records: per package name "
+                        "(with its versions), per name and version, or per agent",
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records or groups (offset + limit at most 10000)",
+                    },
+                    "coverage": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Also report agents in scope without an inventory (one Manager agent listing)",
+                    },
+                },
+                "required": [],
             },
         },
         {
@@ -3619,6 +3675,43 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             result = await wazuh_client.get_agent_packages(agent_id, package_name, architecture)
             _success = True
             return _tool_result(f"Agent Package:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "search_installed_software":
+            filters = {
+                name: validate_package_name(arguments.get(name), param_name=name)
+                for name in ("name_contains", "package_name", "vendor")
+            }
+            for name, pattern, hint in (
+                ("architecture", r"[A-Za-z0-9_.+-]{1,32}", "Provide e.g. 'amd64' or 'x86_64'"),
+                ("os_platform", r"[A-Za-z0-9_.-]{1,32}", "Provide e.g. 'windows', 'ubuntu' or 'linux'"),
+            ):
+                text = arguments.get(name) or None
+                if text is not None and not (isinstance(text, str) and _re.fullmatch(pattern, text)):
+                    raise ToolValidationError(name, f"invalid {name}", hint)
+                filters[name] = text
+            group_by = arguments.get("group_by") or None
+            if group_by is not None and group_by not in SOFTWARE_GROUPS:
+                raise ToolValidationError("group_by", f"invalid value '{group_by}'", "Use package, version or agent")
+            limit = validate_limit(arguments.get("limit"), max_val=500)
+            offset = validate_limit(
+                arguments.get("offset"), min_val=0, max_val=SOFTWARE_MAX_WINDOW - limit, default=0, param_name="offset"
+            )
+            if getattr(wazuh_client, "_indexer_client", None) is None:
+                raise IndexerNotConfiguredError(
+                    "search_installed_software reads the package inventory from the Wazuh Indexer. Set "
+                    "WAZUH_INDEXER_HOST, WAZUH_INDEXER_USER and WAZUH_INDEXER_PASS."
+                )
+            result = await search_software(
+                wazuh_client,
+                agent_id=validate_agent_id(arguments.get("agent_id")),
+                group_by=group_by,
+                limit=limit,
+                offset=offset,
+                coverage=validate_boolean(arguments.get("coverage"), default=True, param_name="coverage"),
+                **filters,
+            )
+            _success = True
+            return _tool_result(f"Installed Software:\n{json.dumps(result, indent=2, default=str)}")
 
         elif tool_name == "get_agent_configuration":
             agent_id = validate_agent_id(arguments.get("agent_id"), required=True)

@@ -1,6 +1,6 @@
 # Tool Reference
 
-Reference for the MCP tools exposed by Wazuh MCP Server 5.3.0. The server registers 61 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by Wazuh MCP Server 5.3.0. The server registers 62 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
 
 Every parameter, type, default and limit on these pages is taken from the server's `tools/list` output and the handler code in `src/wazuh_mcp_server/server.py`. Example outputs were produced by running the real handlers against stubbed Wazuh Manager and Indexer responses.
 
@@ -37,6 +37,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `get_agent_processes` | read | Manager API | [agents](agents.md#get_agent_processes) |
 | `get_agent_ports` | read | Manager API | [agents](agents.md#get_agent_ports) |
 | `get_agent_packages` | read | Manager API (4.x), Indexer (5.x) | [agents](agents.md#get_agent_packages) |
+| `search_installed_software` | read | Indexer, Manager API (coverage) | [agents](agents.md#search_installed_software) |
 | `get_agent_configuration` | read | Manager API | [agents](agents.md#get_agent_configuration) |
 | `get_wazuh_vulnerabilities` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_vulnerabilities) |
 | `get_wazuh_critical_vulnerabilities` | read | Indexer | [vulnerabilities](vulnerabilities.md#get_wazuh_critical_vulnerabilities) |

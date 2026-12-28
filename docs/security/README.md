@@ -340,7 +340,8 @@ On Wazuh 5.0 the server calls fewer Manager endpoints, and needs:
 5.0 has no active-response endpoint, so there is no `active-response:command` to grant.
 
 The Indexer account needs search access to `wazuh-alerts-*` and
-`wazuh-states-vulnerabilities-*` on 4.x, and to `wazuh-findings-v5*`, `wazuh-events-v5*`,
+`wazuh-states-vulnerabilities-*` on 4.x (plus `wazuh-states-inventory-packages-*` and
+`wazuh-states-inventory-system-*` for `search_installed_software`), and to `wazuh-findings-v5*`, `wazuh-events-v5*`,
 `wazuh-states-*` and `wazuh-threatintel-rules` on 5.x (prefixed with the remote cluster name
 when `ccs_prefix` is used), and `cluster:monitor/health` for the `/ready` probe
 (`GET /_cluster/health`). On 5.x the `wazuh_check_*` tools also read `wazuh-active-responses*`.
