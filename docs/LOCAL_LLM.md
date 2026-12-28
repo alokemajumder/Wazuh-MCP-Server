@@ -12,7 +12,7 @@ analyst ─► Open WebUI / LibreChat (MCP client) ──► vLLM or Ollama (mod
 |---|---|---|
 | Best for | One analyst, laptop or workstation | A team sharing one GPU server |
 | Concurrency | `OLLAMA_NUM_PARALLEL` defaults to 1 | Continuous batching |
-| Repeated tool catalogue (~6.6k tokens) | Cached per slot; with one slot, concurrent users evict each other | Prefix caching on by default, shared across all requests |
+| Repeated tool catalogue (about 9.5k tokens) | Cached per slot; with one slot, concurrent users evict each other | Prefix caching on by default, shared across all requests |
 | Hardware | Apple Silicon, consumer GPUs, CPU | NVIDIA/AMD datacenter or workstation GPUs |
 | Ops | Single binary | Container + GPU drivers |
 
@@ -87,12 +87,14 @@ Then point Open WebUI (or LibreChat) at `http://localhost:11434` and add the MCP
 
 ## Trim the tool catalogue
 
-Every request carries every tool definition (~6.6k tokens for the 55 tools of 5.1.1; `get_agent_packages` adds a little). Measured on 5.1.1 with the eval below on qwen3.5:9b (Ollama, Apple M5, temperature 0):
+Every request carries every tool definition. The figures below were measured on 5.1.1 (55 tools, 32 KB of JSON, ~6.6k tokens) with the eval below on qwen3.5:9b (Ollama, Apple M5, temperature 0):
 
 | Catalogue | Tokens | Scenarios passed | Median response |
 |---|---|---|---|
 | All 55 tools | ~6.6k | 25/25 | 15.8 s |
-| `alerts,agents,vulnerabilities,analysis,response` (38 tools on 5.1.1, 39 now) | ~4.9k | 21/21 (same 21 as the full run) | 10.9 s |
+| `alerts,agents,vulnerabilities,analysis,response` (38 tools) | ~4.9k | 21/21 (same 21 as the full run) | 10.9 s |
+
+The catalogue has grown since: 66 tools and 47 KB now, about 9.5k tokens at the same ratio, and 48 tools and 39 KB (about 8k tokens) for the five toolsets in the second row. The timings have not been measured again.
 
 On these scenarios the smaller catalogue didn't change accuracy — it made every answer faster. Accuracy effects show up with weaker models and harder, multi-step requests, so measure your own. Expose only what the deployment needs:
 

@@ -171,6 +171,11 @@ On Wazuh 5.x:
 | `wazuh_disable_user` refuses `root` | All | The agent's script refuses `root` |
 | Cluster tools fail with HTTP 400 on a standalone Manager | All | The API user cannot read `/cluster/status`. Grant `cluster:status` (and `manager:read` to show the Manager's version) |
 | Findings of disconnected agents look stale | 4.14.10 and later | A full vulnerability re-scan covers only connected agents and those the Manager's start disconnected |
+| `get_agent_processes` or `get_agent_ports` returns exactly `limit` records | All | There are more. `page.total_matches` is the whole count; call again with `offset` set to `page.next_offset` while `page.has_more` is true, or narrow the result with a filter |
+| `search_installed_software` or `search_process_inventory`: "No ... inventory index is visible to the Indexer account" | 4.x | The Manager writes `wazuh-states-inventory-*` from 4.13.0, once syscollector has reported. On 4.12 and older use `get_agent_packages` and `get_agent_processes` per agent. If the indices exist, give the Indexer user read access to them |
+| A fleet search finds nothing and `coverage.agents_without_inventory` is not 0 | All | Those agents have no inventory, so nothing was searched for them. Check that syscollector is enabled on them and has run |
+| `get_agent_services`: "exists from Wazuh 4.14.0" | 4.8 – 4.13 | Older Managers do not collect services. There is no substitute on those versions |
+| `get_agent_processes` refuses `euser` | 5.x | Wazuh 5.x does not record the effective user. Remove the filter |
 | Vulnerability tools return nothing, or nothing for some agents | All | Run `check_vulnerability_pipeline`. It names the stage that is not working: module disabled, `index-status: no` (4.x), CVE feed not loaded (5.x), scanner errors in the Manager log, a missing index, or agents with no package inventory (syscollector off, or a 4.x agent on a 5.x Manager) |
 
 ## Tool refusals

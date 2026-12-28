@@ -130,8 +130,8 @@ The Indexer account needs read access to `wazuh-findings-v5*`, `wazuh-events-v5*
 
 | Source | Setting | Data |
 |---|---|---|
-| Manager REST API (default port 55000) | `WAZUH_HOST`, `WAZUH_PORT`, `WAZUH_USER`, `WAZUH_PASS` | 4.x: agents, syscollector (processes, ports, packages), FIM (syscheck), SCA, rules, manager logs and statistics, cluster, active response, restarts. 5.x: agents, cluster, logs, statistics, restarts |
-| Wazuh Indexer (default port 9200) | `WAZUH_INDEXER_HOST`, `WAZUH_INDEXER_PORT`, `WAZUH_INDEXER_USER`, `WAZUH_INDEXER_PASS` | 4.x: alerts (`wazuh-alerts-*`) and vulnerability state (`wazuh-states-vulnerabilities-*`). 5.x: findings, events, inventory, FIM, SCA, vulnerabilities and rules (see [Indexer indices used](#indexer-indices-used)) |
+| Manager REST API (default port 55000) | `WAZUH_HOST`, `WAZUH_PORT`, `WAZUH_USER`, `WAZUH_PASS` | 4.x: agents, syscollector (processes, ports, packages, services, hotfixes, OS), FIM (syscheck), SCA, rules, manager logs and statistics, cluster, active response, restarts. 5.x: agents, cluster, logs, statistics, restarts |
+| Wazuh Indexer (default port 9200) | `WAZUH_INDEXER_HOST`, `WAZUH_INDEXER_PORT`, `WAZUH_INDEXER_USER`, `WAZUH_INDEXER_PASS` | 4.x: alerts (`wazuh-alerts-*`), vulnerability state (`wazuh-states-vulnerabilities-*`) and, for the two fleet searches, the inventory indices of 4.13 and later (`wazuh-states-inventory-*`). 5.x: findings, events, inventory, FIM, SCA, vulnerabilities and rules (see [Indexer indices used](#indexer-indices-used)) |
 
 The Manager API has no alerts or vulnerability endpoints in any release from 4.8.0 to 4.14.12,
 so alert search, alert aggregation, vulnerability tools and the alert-backed parts of the
@@ -226,6 +226,9 @@ From `src/wazuh_mcp_server/api/wazuh_indexer.py`. Queries are `POST <index>/_sea
 |---|---|
 | `wazuh-alerts-*` | Alert search, summaries, aggregations (`size=0`), threat and compliance evidence |
 | `wazuh-states-vulnerabilities-*` | Vulnerability listing, critical vulnerabilities, summaries |
+| `wazuh-states-inventory-packages-*` | `search_installed_software`. Wazuh writes the inventory indices from 4.13.0 |
+| `wazuh-states-inventory-processes-*` | `search_process_inventory` |
+| `wazuh-states-inventory-system-*` | The `os_platform` filter of both searches: the 4.x package and process indices hold no OS |
 
 On Wazuh 5.x:
 
@@ -234,7 +237,8 @@ On Wazuh 5.x:
 | `wazuh-findings-v5*` | Alert search, summaries, aggregations, threat and compliance evidence |
 | `wazuh-events-v5*` | FIM "deleted" evidence for `wazuh_check_file_quarantine` |
 | `wazuh-states-vulnerabilities` | Vulnerability tools |
-| `wazuh-states-inventory-processes`, `-ports`, `-packages` | `get_agent_processes`, `get_agent_ports`, `get_agent_packages`, `wazuh_check_process` |
+| `wazuh-states-inventory-processes`, `-ports`, `-packages` | `get_agent_processes`, `get_agent_ports`, `get_agent_packages`, `wazuh_check_process`, `search_process_inventory`, `search_installed_software` |
+| `wazuh-states-inventory-services`, `-hotfixes`, `-system` | `get_agent_services`, `get_agent_hotfixes`, `get_agent_os` |
 | `wazuh-states-sca` | SCA, compliance and ISO 27001 tools |
 | `wazuh-threatintel-rules` | `get_wazuh_rules_summary` |
 | `wazuh-active-responses*` | `wazuh_check_blocked_ip`, `wazuh_check_agent_isolation`, `wazuh_check_user_status`, with the events the responses refer to |

@@ -1,6 +1,6 @@
 # Tool Reference
 
-Reference for the MCP tools exposed by Wazuh MCP Server 5.3.0. The server registers 66 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by the current `main` branch of Wazuh MCP Server, which registers 66 tools. Release 5.3.0 has 61 of them; the [changelog](../../CHANGELOG.md) lists what was added since under *Unreleased*. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
 
 Every parameter, type, default and limit on these pages is taken from the server's `tools/list` output and the handler code in `src/wazuh_mcp_server/server.py`. Example outputs were produced by running the real handlers against stubbed Wazuh Manager and Indexer responses.
 
@@ -11,7 +11,7 @@ Supported Wazuh versions: 4.8.0 – 4.14.12 and 5.0.0. Where a tool behaves diff
 | Page | Toolset(s) | Tools |
 |------|-----------|-------|
 | [Alerts](alerts.md) | `alerts` | 5 |
-| [Agents](agents.md) | `agents` | 7 |
+| [Agents](agents.md) | `agents` | 12 |
 | [Vulnerabilities](vulnerabilities.md) | `vulnerabilities` | 5 |
 | [Security analysis](security-analysis.md) | `analysis`, `web_search`, `threat_intel` | 9 |
 | [Compliance and reporting](compliance-reporting.md) | `compliance` | 6 |
@@ -178,6 +178,8 @@ Note: The /vulnerability API was removed in Wazuh 4.8.0. Vulnerability data must
 
 - **Compact mode.** `get_wazuh_alerts`, `search_security_events`, `get_wazuh_vulnerabilities` and `get_wazuh_critical_vulnerabilities` take a `compact` flag (default `true`). Compact output keeps only the essential fields of each record and is serialized without indentation; `compact: false` returns full documents with two-space indentation. The fields kept are listed on each tool's page.
 - **Truncation warning.** The same four tools add a top-level `_warning` when `total_affected_items` is greater than or equal to `limit`, meaning more records matched than were returned.
+- **Paging.** `get_wazuh_agents`, `get_agent_processes`, `get_agent_ports`, `get_agent_services` and `get_agent_hotfixes` take `offset` and return a top-level `page` object: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters are applied before paging. `search_installed_software` and `search_process_inventory` take `offset` too and report `total_matches`, `returned`, `offset` and `has_more` inside `data`.
+- **Field selection.** The same five per-agent tools except `get_agent_hotfixes`, and `get_agent_os`, take `select`: a list of up to 20 field names (dotted for nested fields, such as `scan.time`). On 4.x the Manager adds `agent_id` to every record.
 - **Sampling.** Summary tools that group alerts in the server (`get_wazuh_alert_summary`, `analyze_alert_patterns`, `get_top_security_threats`, and others) work on a bounded sample of the newest matching alerts. They report the true match count and set `truncated: true` when the sample is smaller. `get_iso27001_alerts` and `get_iso27001_dashboard` sample 500 alerts and say so in the completeness notice; `get_iso27001_alerts` also returns `total_alerts_matching`. `get_alerts_aggregated` uses Indexer aggregations and has no sampling limit.
 - **Completeness notice.** When part of a result is missing or partial, the result ends with a notice that names each missing part and why:
 

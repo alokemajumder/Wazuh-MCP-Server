@@ -1,5 +1,39 @@
 # Upgrading
 
+## Upgrading to the next release (unreleased, on `main`)
+
+No configuration changes are required: a 5.3.0 configuration starts unchanged.
+
+**More tools in the `agents` toolset.** All are read-only (`wazuh:read`); hide any of them with `WAZUH_DISABLED_TOOLS`.
+
+| Tool | Needs |
+|------|-------|
+| `search_installed_software`, `search_process_inventory` | `WAZUH_INDEXER_HOST` and the inventory indices (Wazuh 4.13.0 or later, or 5.x) |
+| `get_agent_services` | Wazuh 4.14.0 or later, or 5.x |
+| `get_agent_hotfixes`, `get_agent_os` | Nothing new |
+
+The catalogue grows from 61 to 66 tools (about 47 KB). If a small model struggles with it, trim it with `WAZUH_TOOLSETS` or `WAZUH_DISABLED_TOOLS`.
+
+**Permissions.** The Manager API user needs nothing new (`syscollector:read`, as before). The Indexer user needs read access to `wazuh-states-inventory-packages-*`, `wazuh-states-inventory-processes-*` and `wazuh-states-inventory-system-*` on 4.x for the two fleet searches; on 5.x `wazuh-states-*` already covers the indices the new tools read.
+
+**New settings**, both optional:
+
+- `WAZUH_API_MAX_REQUESTS_PER_MINUTE`: the limit on requests to the Wazuh Manager, separate from `RATE_LIMIT_REQUESTS`. The default is still 100 a minute.
+- `netapi` as a value in `WAZUH_THREAT_INTEL_PROVIDERS`. It needs no API key and is not used unless listed.
+
+**Output.**
+
+| Tool | Change |
+|------|--------|
+| `get_agent_processes`, `get_agent_ports`, `get_wazuh_agents` | The result has a new top-level `page` object next to `data`. `data` is unchanged, and so is a call without the new parameters |
+| `get_agent_processes`, `get_agent_ports` on Wazuh 5.x | Records are now sorted (by PID, by port) so that pages do not overlap. Before, the order was the Indexer's |
+| `run_compliance_check`, `get_iso27001_dashboard` | Scores count applicable SCA checks only (passed + failed), as Wazuh does. A policy with many not-applicable checks scores higher than before |
+| `generate_security_report` | A period with more than 500 alerts is reported as partial instead of being summarised from the newest 500 |
+| `lookup_threat_intel` | The "do not support a verdict" note appears only on `inconclusive` results |
+| `/ready` | Returns `503` when Redis goes down after startup (it stayed `200`) |
+
+**Deployment examples.** `deploy/kubernetes/` (Kustomize manifests) and `deploy/grafana/wazuh-mcp-server.json` (dashboard) are new and optional; see [Operations](docs/OPERATIONS.md).
+
 ## Upgrading to 5.3.0
 
 No configuration changes are required: a 5.2.x configuration starts unchanged, and every new feature that downloads or sends data is off until you turn it on.
