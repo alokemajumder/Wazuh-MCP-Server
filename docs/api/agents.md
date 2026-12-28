@@ -375,7 +375,7 @@ hosts still have Office 2016?"); for one known package on one agent use
 | `package_name` | string | no | | Exact name, case-sensitive |
 | `vendor` | string | no | | Part of the vendor name, any case |
 | `architecture` | string | no | all | Exact, any case. Letters, digits, `_ . + -`, at most 32 characters |
-| `os_platform` | string | no | all | A platform as Wazuh reports it (`windows`, `ubuntu`, `centos`, `darwin`) or an OS type (`linux`, `macos`), any case |
+| `os_platform` | string | no | all | A platform as Wazuh reports it (`windows`, `ubuntu`, `centos`, `darwin`) or an OS type (`windows`, `linux`, `macos`, `unix`), any case |
 | `agent_id` | string | no | all agents | Agent ID |
 | `group_by` | string | no | | `package`, `version` or `agent` |
 | `limit` | integer | no | 100 | 1–500 |
@@ -402,7 +402,11 @@ All filters are combined with AND. Without any filter the whole inventory is lis
 - **Not found is not the same as not installed.** An agent with syscollector disabled, or one that
   has not reported yet, has no inventory and can never match. `coverage` counts those agents within
   the scope set by `agent_id` and `os_platform`, and names the first 25. Agents that never
-  connected are not expected to have an inventory and are left out. If the Manager cannot be
+  connected are not expected to have an inventory and are left out. With an OS type in
+  `os_platform`, agents known only to the Manager are placed by their platform: `windows`,
+  `darwin` as `macos`, Solaris, AIX, HP-UX and the BSDs as `unix`, anything else as `linux`.
+  When no agent matches the scope at all, `interpretation` says so instead of reporting an
+  empty search. If the Manager cannot be
   reached the search still runs; `coverage` then has `agents_with_inventory` only and the result
   ends with a [completeness notice](README.md#output-handling).
 - **Versions are not compared.** Version strings do not sort ("16.0.10" comes before "16.0.9"), and

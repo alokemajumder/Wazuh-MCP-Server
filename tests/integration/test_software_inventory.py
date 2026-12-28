@@ -288,6 +288,69 @@ class TestCoverage:
         assert data["coverage"]["agents_in_scope"] == 1 and data["coverage"]["agents_without_inventory"] == 1
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "os_platform,missing",
+        [("ubuntu", ["008"]), ("linux", ["008"]), ("Linux", ["008"]), ("darwin", ["010"]), ("macos", ["010"])],
+    )
+    @pytest.mark.parametrize("v5", [False, True])
+    async def test_an_os_type_scopes_coverage_like_the_search(self, os_platform, missing, v5):
+        # 007 and 009 have packages; 008 (ubuntu) and 010 (darwin) have no inventory of any kind,
+        # so only the Manager knows them
+        agents = [
+            {"id": "007", "name": "web-01", "status": "active", "os": {"platform": "ubuntu"}},
+            {"id": "008", "name": "web-02", "status": "active", "os": {"platform": "ubuntu"}},
+            {"id": "009", "name": "mac-01", "status": "active", "os": {"platform": "darwin"}},
+            {"id": "010", "name": "mac-02", "status": "active", "os": {"platform": "darwin"}},
+            {"id": "002", "name": "WIN-A", "status": "active", "os": {"platform": "windows"}},
+        ]
+        linux = os_platform.lower() in ("ubuntu", "linux")
+        have = ("007",) if linux else ("009",)
+        index = wcs.INVENTORY_INDEX["packages"] if v5 else si.V4_PACKAGES_INDEX
+        system = {"_shards": {"total": 1}, "aggregations": {"agents": {"buckets": [{"key": a} for a in have]}}}
+        client = _Client({index: _response(with_inventory=have), si.V4_SYSTEM_INDEX: system}, v5=v5, agents=agents)
+        coverage = (await si.search_software(client, name_contains="x", os_platform=os_platform))["data"]["coverage"]
+        assert [a["id"] for a in coverage["without_inventory"]] == missing
+        assert coverage["agents_in_scope"] == 2 and coverage["agents_without_inventory"] == 1
+
+    @pytest.mark.asyncio
+    async def test_4x_agents_the_system_inventory_puts_on_the_platform_are_in_scope(self):
+        # 011 has a system inventory saying linux but the Manager record has no OS yet
+        agents = [{"id": "011", "name": "new-01", "status": "active"}]
+        system = {"_shards": {"total": 1}, "aggregations": {"agents": {"buckets": [{"key": "011"}]}}}
+        client = _Client(
+            {si.V4_PACKAGES_INDEX: _response(with_inventory=()), si.V4_SYSTEM_INDEX: system}, agents=agents
+        )
+        coverage = (await si.search_software(client, os_platform="linux"))["data"]["coverage"]
+        assert coverage["agents_in_scope"] == 1 and coverage["without_inventory"][0]["id"] == "011"
+
+    @pytest.mark.parametrize(
+        "platform,wanted,expected",
+        [
+            ("ubuntu", "linux", True),
+            ("ubuntu", "unix", False),
+            ("sunos", "unix", True),
+            ("sunos", "linux", False),
+            ("windows", "windows", True),
+            ("darwin", "linux", False),
+            ("", "linux", False),
+        ],
+    )
+    def test_os_type_of_a_manager_agent(self, platform, wanted, expected):
+        assert si._on_platform({"os": {"platform": platform}}, wanted) is expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "arguments,asked", [({"os_platform": "plan9"}, "os_platform=plan9"), ({"agent_id": "999"}, "agent_id=999")]
+    )
+    async def test_an_empty_scope_is_not_reported_as_full_coverage(self, arguments, asked):
+        system = {"_shards": {"total": 1}, "aggregations": {"agents": {"buckets": []}}}
+        client = _Client({si.V4_PACKAGES_INDEX: _response(with_inventory=()), si.V4_SYSTEM_INDEX: system})
+        data = (await si.search_software(client, name_contains="office", **arguments))["data"]
+        assert data["coverage"]["agents_in_scope"] == 0 and data["total_matches"] == 0
+        assert data["interpretation"].startswith(f"No agent matches the requested scope ({asked})")
+        assert "Every agent" not in data["interpretation"]
+
+    @pytest.mark.asyncio
     async def test_nothing_found_with_full_coverage_says_so(self):
         agents = [a for a in AGENTS if a["id"] == "002"]
         client = _Client({si.V4_PACKAGES_INDEX: _response(with_inventory=("002",))}, agents=agents)

@@ -48,6 +48,10 @@ VERSIONS_PER_PACKAGE = 20
 AGENT_PRECISION = 40000
 # These agents have never reported, so they are not expected to have an inventory
 NEVER_REPORTED = ("never_connected", "pending")
+# The Manager's agent list has the platform but not the OS type the indices carry (WCS
+# host.os.type: linux, macos, unix, windows), so the type is derived from the platform.
+_OS_TYPES = {"windows": "windows", "darwin": "macos"}
+_UNIX_PLATFORMS = frozenset({"sunos", "solaris", "aix", "hp-ux", "hpux", "bsd", "freebsd", "openbsd", "netbsd"})
 
 _WILDCARD_SPECIAL = re.compile(r"([\\*?])")
 
@@ -232,6 +236,15 @@ def _groups(group_by: str, buckets: List[Dict[str, Any]]) -> List[Dict[str, Any]
     return rows
 
 
+def _on_platform(agent: Dict[str, Any], wanted: str) -> bool:
+    """Whether a Manager agent record matches os_platform the way the search does: platform or OS type."""
+    platform = str((agent.get("os") or {}).get("platform") or "").lower()
+    if not platform:
+        return False
+    os_type = _OS_TYPES.get(platform) or ("unix" if platform in _UNIX_PLATFORMS else "linux")
+    return wanted in (platform, os_type)
+
+
 async def _manager_agents(client, agent_id: Optional[str]) -> List[Dict[str, Any]]:
     select = await client._agent_select("id,name,status,version,os.name,os.platform")
     agents: List[Dict[str, Any]] = []
@@ -254,9 +267,18 @@ async def _manager_agents(client, agent_id: Optional[str]) -> List[Dict[str, Any
 
 
 async def _coverage(
-    client, with_inventory: Set[str], truncated: bool, agent_id: Optional[str], os_platform: Optional[str]
+    client,
+    with_inventory: Set[str],
+    truncated: bool,
+    agent_id: Optional[str],
+    os_platform: Optional[str],
+    platform_agents: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
-    """How many agents in scope have a package inventory, and which do not."""
+    """How many agents in scope have a package inventory, and which do not.
+
+    platform_agents are the agents the system inventory puts on os_platform (4.x); an agent
+    with no inventory of any kind is only known to the Manager, so its record is matched too.
+    """
     coverage: Dict[str, Any] = {"agents_with_inventory": len(with_inventory)}
     if truncated:
         completeness.record(
@@ -277,8 +299,7 @@ async def _coverage(
         aid = str(agent.get("id"))
         if agent.get("status") in NEVER_REPORTED and aid not in with_inventory:
             continue
-        platform = str((agent.get("os") or {}).get("platform") or "").lower()
-        if wanted and platform != wanted and aid not in with_inventory:
+        if wanted and not (aid in with_inventory or aid in (platform_agents or ()) or _on_platform(agent, wanted)):
             continue
         expected[aid] = agent
     missing = [a for aid, a in expected.items() if aid not in with_inventory]
@@ -303,9 +324,15 @@ async def _coverage(
     return coverage
 
 
-def _interpretation(total: int, coverage: Dict[str, Any]) -> Optional[str]:
+def _interpretation(total: int, coverage: Dict[str, Any], scope: Dict[str, Any]) -> Optional[str]:
     missing = coverage.get("agents_without_inventory")
     notes: List[str] = []
+    if coverage.get("agents_in_scope") == 0:
+        asked = ", ".join(f"{k}={v}" for k, v in scope.items()) or "the fleet"
+        return (
+            f"No agent matches the requested scope ({asked}), so nothing was searched. This is not a statement "
+            "about installed software; check the scope values."
+        )
     if missing:
         notes.append(
             f"{missing} agent(s) in scope have no package inventory (syscollector disabled or not reported yet). "
@@ -341,13 +368,15 @@ async def search_software(
     index = wcs.INVENTORY_INDEX["packages"] if v5 else V4_PACKAGES_INDEX
 
     scope: List[Dict[str, Any]] = []
+    platform_agents: Optional[Set[str]] = None
     if agent_id:
         scope.append({"term": {f["id"]: agent_id}})
     if os_platform:
         if v5:
             scope.append(_platform_clause(f["os"], os_platform))
         else:
-            scope.append({"terms": {f["id"]: await _platform_agents_v4(indexer, os_platform)}})
+            platform_agents = set(await _platform_agents_v4(indexer, os_platform))
+            scope.append({"terms": {f["id"]: sorted(platform_agents)}})
     package: List[Dict[str, Any]] = []
     if package_name:
         package.append({"term": {"package.name": package_name}})
@@ -409,9 +438,10 @@ async def search_software(
         in_scope = ((aggs.get("scope") or {}).get("in_scope") or {}).get("agents") or {}
         with_inventory = {str(b.get("key")) for b in in_scope.get("buckets") or []}
         result["coverage"] = await _coverage(
-            client, with_inventory, bool(in_scope.get("sum_other_doc_count")), agent_id, os_platform
+            client, with_inventory, bool(in_scope.get("sum_other_doc_count")), agent_id, os_platform, platform_agents
         )
-        note = _interpretation(total, result["coverage"])
+        asked = {k: v for k, v in (("os_platform", os_platform), ("agent_id", agent_id)) if v}
+        note = _interpretation(total, result["coverage"], asked)
         if note:
             result["interpretation"] = note
     return {"data": result}
