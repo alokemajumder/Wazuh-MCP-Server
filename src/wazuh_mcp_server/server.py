@@ -2136,6 +2136,9 @@ READ_SCOPE_TOOLS = frozenset(
         "check_agent_health",
         "get_agent_processes",
         "get_agent_ports",
+        "get_agent_services",
+        "get_agent_hotfixes",
+        "get_agent_os",
         "get_agent_packages",
         "search_installed_software",
         "get_agent_configuration",
@@ -2553,6 +2556,77 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Return only these fields, e.g. ['local.port', 'protocol', 'process']",
+                    },
+                },
+                "required": ["agent_id"],
+            },
+        },
+        {
+            "name": "get_agent_services",
+            "description": (
+                "Get the service inventory of one Wazuh agent: Windows services, systemd units or launchd jobs "
+                "with their state, start type and executable, optionally filtered by name or state. Paged like "
+                "get_agent_processes. Needs Wazuh 4.14 or later"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "name": {"type": "string", "description": "Exact service name, e.g. 'W3SVC' or 'ssh.service'"},
+                    "name_contains": {"type": "string", "description": "Part of the service name"},
+                    "state": {"type": "string", "description": "State as recorded, e.g. 'RUNNING' or 'active'"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records; continue with page.next_offset from the result",
+                    },
+                    "select": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Return only these fields, e.g. ['service.name', 'service.state', 'service.start_type']",
+                    },
+                },
+                "required": ["agent_id"],
+            },
+        },
+        {
+            "name": "get_agent_hotfixes",
+            "description": (
+                "Get the Windows updates (KB numbers) installed on one Wazuh agent, or check for one KB. Empty "
+                "for agents that are not Windows. Paged like get_agent_processes"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "hotfix": {"type": "string", "description": "Only this update, e.g. 'KB5034441'"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records; continue with page.next_offset from the result",
+                    },
+                },
+                "required": ["agent_id"],
+            },
+        },
+        {
+            "name": "get_agent_os",
+            "description": (
+                "Get the operating system of one Wazuh agent as its last inventory scan recorded it: name, "
+                "version, build, architecture, hostname and the scan time"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "select": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Return only these fields, e.g. ['os.name', 'os.version', 'os.build']",
                     },
                 },
                 "required": ["agent_id"],
@@ -3805,6 +3879,36 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             )
             _success = True
             return _tool_result(f"Agent Ports:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_agent_services":
+            agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
+            limit = validate_limit(arguments.get("limit"), max_val=1000)
+            result = await wazuh_client.get_agent_services(
+                agent_id,
+                limit,
+                _inventory_offset(arguments),
+                _inventory_text(arguments, "name", _CONTAINS_TEXT),
+                _inventory_text(arguments, "name_contains", _CONTAINS_TEXT),
+                _inventory_text(arguments, "state", _CONTAINS_TEXT),
+                _inventory_select(arguments),
+            )
+            _success = True
+            return _tool_result(f"Agent Services:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_agent_hotfixes":
+            agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
+            limit = validate_limit(arguments.get("limit"), max_val=1000)
+            result = await wazuh_client.get_agent_hotfixes(
+                agent_id, limit, _inventory_offset(arguments), _inventory_text(arguments, "hotfix", _PLATFORM_TEXT)
+            )
+            _success = True
+            return _tool_result(f"Agent Hotfixes:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_agent_os":
+            agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
+            result = await wazuh_client.get_agent_os(agent_id, _inventory_select(arguments))
+            _success = True
+            return _tool_result(f"Agent OS:\n{json.dumps(result, indent=2, default=str)}")
 
         elif tool_name == "get_agent_packages":
             agent_id = validate_agent_id(arguments.get("agent_id"), required=True)

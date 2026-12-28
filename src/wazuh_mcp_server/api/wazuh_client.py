@@ -1358,6 +1358,106 @@ class WazuhClient:
             "ports", path, agent_id, limit, offset, filters, None, select, V5_PORT_FIELDS
         )
 
+    async def _v5_inventory_page(
+        self,
+        kind: str,
+        agent_id: str,
+        limit: int,
+        offset: int,
+        filters: Dict[str, Any],
+        contains: Dict[str, Optional[str]],
+        select: Optional[List[str]],
+    ) -> Dict[str, Any]:
+        """One page of a 5.x inventory index in the 4.x Manager shape, with `select` and `page`."""
+        if offset + limit > V5_INVENTORY_WINDOW:
+            raise ValueError(f"offset + limit may not exceed {V5_INVENTORY_WINDOW:,} on Wazuh 5.x; add a filter.")
+        indexer = self._require_indexer_v5(f"{kind} inventory")
+        result = await indexer.get_inventory(
+            kind,
+            agent_id,
+            limit,
+            filters={k: v for k, v in filters.items() if v is not None},
+            offset=offset,
+            contains={k: v for k, v in contains.items() if v} or None,
+        )
+        return self._with_page(self._select_fields(result, select), offset)
+
+    async def get_agent_services(
+        self,
+        agent_id: str,
+        limit: int,
+        offset: int = 0,
+        name: Optional[str] = None,
+        name_contains: Optional[str] = None,
+        state: Optional[str] = None,
+        select: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """One page of an agent's services (Windows services, systemd units, launchd jobs).
+
+        4.x: GET /syscollector/{agent_id}/services, which exists from Wazuh 4.14.0. It has no
+        filter parameters of its own, so the filters go in `q`. 5.x: wazuh-states-inventory-services.
+        """
+        if await self.is_v5():
+            filters = {"service.name": name, "service.state": state}
+            contains = {"service.name": name_contains}
+            return await self._v5_inventory_page("services", agent_id, limit, offset, filters, contains, select)
+        params: Dict[str, Any] = {"limit": limit}
+        if offset:
+            params["offset"] = offset
+        query = [f"service.name={name}"] if name else []
+        if name_contains:
+            query.append(f"service.name~{name_contains}")
+        if state:
+            query.append(f"service.state={state}")
+        if query:
+            params["q"] = ";".join(query)
+        if select:
+            params["select"] = ",".join(select)
+        try:
+            result = await self._request("GET", f"/syscollector/{agent_id}/services", params=params)
+        except ValueError as e:
+            if getattr(e, "_http_status", None) != 404:
+                raise
+            error = ValueError(
+                "This Wazuh Manager has no service inventory: GET /syscollector/{agent_id}/services exists from "
+                "Wazuh 4.14.0."
+            )
+            error._service_alive = True
+            raise error from e
+        return self._with_page(result, offset)
+
+    async def get_agent_hotfixes(
+        self,
+        agent_id: str,
+        limit: int,
+        offset: int = 0,
+        hotfix: Optional[str] = None,
+        select: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """One page of a Windows agent's installed hotfixes (KB numbers). Empty on other systems."""
+        if await self.is_v5():
+            filters = {"package.hotfix.name": hotfix}
+            return await self._v5_inventory_page("hotfixes", agent_id, limit, offset, filters, {}, select)
+        params: Dict[str, Any] = {"limit": limit}
+        if offset:
+            params["offset"] = offset
+        if hotfix:
+            params["hotfix"] = hotfix
+        if select:
+            params["select"] = ",".join(select)
+        result = await self._request("GET", f"/syscollector/{agent_id}/hotfixes", params=params)
+        return self._with_page(result, offset)
+
+    async def get_agent_os(self, agent_id: str, select: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Operating system of one agent as its last inventory scan recorded it."""
+        if await self.is_v5():
+            indexer = self._require_indexer_v5("system inventory")
+            return self._select_fields(await indexer.get_inventory("system", agent_id, 1), select)
+        params: Dict[str, Any] = {}
+        if select:
+            params["select"] = ",".join(select)
+        return await self._request("GET", f"/syscollector/{agent_id}/os", params=params or None)
+
     async def get_agent_packages(
         self, agent_id: str, package_name: str, architecture: Optional[str] = None
     ) -> Dict[str, Any]:

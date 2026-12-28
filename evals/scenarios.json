@@ -9,6 +9,8 @@
   {"id": "agent-ports", "prompt": "What ports are open on agent 004?", "expect": ["get_agent_ports"], "args": {"agent_id": "004"}},
   {"id": "agent-processes", "prompt": "List running processes on agent 004.", "expect": ["get_agent_processes"], "args": {"agent_id": "004"}},
   {"id": "agent-package", "prompt": "Which version of bash is installed on agent 008? I need to check it against the Shellshock advisory.", "expect": ["get_agent_packages"], "args": {"agent_id": "008", "package_name": "bash"}},
+  {"id": "agent-services", "prompt": "Is the IIS service (W3SVC) running on agent 012, and is it set to start automatically?", "expect": ["get_agent_services"], "args": {"agent_id": "012"}},
+  {"id": "agent-hotfix", "prompt": "Does agent 012 have KB5034441 installed?", "expect": ["get_agent_hotfixes"], "args": {"agent_id": "012"}},
   {"id": "software-fleet", "prompt": "Which of our Windows hosts still have any Microsoft Office version installed? I need the list of machines.", "expect": ["search_installed_software"]},
   {"id": "vulns-critical", "prompt": "What critical vulnerabilities do we have across the fleet?", "expect": ["get_wazuh_critical_vulnerabilities", "get_wazuh_vulnerabilities"]},
   {"id": "vulns-agent", "prompt": "Show high-severity vulnerabilities on agent 003.", "expect": ["get_wazuh_vulnerabilities"], "args": {"agent_id": "003", "severity": "high"}},

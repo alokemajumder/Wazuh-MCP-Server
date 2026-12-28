@@ -1463,6 +1463,9 @@ class WazuhIndexerClient:
         "processes": ["process.pid", "process.name"],
         "ports": ["source.port", "network.transport", "process.pid"],
         "packages": ["package.name", "package.version", "package.architecture"],
+        "services": ["service.name", "service.id"],
+        "hotfixes": ["package.hotfix.name"],
+        "system": [],
     }
 
     async def get_inventory(
@@ -1476,11 +1479,18 @@ class WazuhIndexerClient:
     ) -> Dict[str, Any]:
         """Syscollector inventory of one agent from wazuh-states-inventory-<kind>.
 
-        kind is "processes", "ports" or "packages"; filters are exact term matches on WCS
+        kind is a key of wcs.INVENTORY_INDEX; filters are exact term matches on WCS
         fields (e.g. {"process.pid": 42}) and contains are case-insensitive partial matches.
         Items have the Manager API's 4.x shape. With an offset the records are sorted.
         """
-        adapters = {"processes": wcs.process_item, "ports": wcs.port_item, "packages": wcs.package_item}
+        adapters = {
+            "processes": wcs.process_item,
+            "ports": wcs.port_item,
+            "packages": wcs.package_item,
+            "services": wcs.service_item,
+            "hotfixes": wcs.hotfix_item,
+            "system": wcs.os_item,
+        }
         if kind not in adapters:
             raise ValueError(f"Unknown inventory kind {kind!r}")
         clauses: List[Dict[str, Any]] = [{"term": {wcs.AGENT_ID: agent_id}}]
@@ -1489,7 +1499,7 @@ class WazuhIndexerClient:
         for field, text in (contains or {}).items():
             escaped = re.sub(r"([\\*?])", r"\\\1", text)
             clauses.append({"wildcard": {field: {"value": f"*{escaped}*", "case_insensitive": True}}})
-        sort = [{f: {"order": "asc", "missing": "_last"}} for f in self.INVENTORY_SORT[kind]]
+        sort = [{f: {"order": "asc", "missing": "_last"}} for f in self.INVENTORY_SORT[kind]] or None
         result = await self._search(
             wcs.INVENTORY_INDEX[kind], {"bool": {"filter": clauses}}, size=limit, sort=sort, offset=offset
         )

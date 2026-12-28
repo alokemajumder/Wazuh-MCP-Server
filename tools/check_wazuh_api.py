@@ -52,7 +52,9 @@ ENDPOINTS = {
         ("syscollector:read",),
     ),
     ("get", "/syscollector/{agent_id}/packages"): (("architecture", "limit", "name"), ("syscollector:read",)),
-    ("get", "/syscollector/{agent_id}/os"): ((), ("syscollector:read",)),
+    ("get", "/syscollector/{agent_id}/os"): (("select",), ("syscollector:read",)),
+    ("get", "/syscollector/{agent_id}/hotfixes"): (("hotfix", "limit", "offset", "select"), ("syscollector:read",)),
+    ("get", "/syscollector/{agent_id}/services"): (("limit", "offset", "q", "select"), ("syscollector:read",)),
     ("get", "/syscheck/{agent_id}"): (("q",), ("syscheck:read",)),
     ("get", "/sca/{agent_id}"): ((), ("sca:read",)),
     ("get", "/sca/{agent_id}/checks/{policy_id}"): ((), ("sca:read",)),
@@ -73,6 +75,10 @@ ENDPOINTS = {
 }
 
 # Endpoints the server calls on a Wazuh 5.x Manager
+# Endpoints newer than MIN_VERSION, and the release that added them. The server reports the
+# missing endpoint on older releases instead of failing.
+ADDED_IN = {("get", "/syscollector/{agent_id}/services"): (4, 14, 0)}
+
 ENDPOINTS_V5 = {
     ("post", "/security/user/authenticate"): ((), ()),
     ("get", "/"): ((), ()),
@@ -102,6 +108,13 @@ V4_ONLY_AGENT_FIELDS = {"node_name", "configSum", "mergedSum"}
 
 # Keys of the PUT /active-response body
 ACTIVE_RESPONSE_BODY = {"command", "arguments", "alert"}
+
+
+def endpoints_for(version: str) -> dict:
+    """The endpoints the server calls on this release."""
+    if version.startswith("5."):
+        return ENDPOINTS_V5
+    return {k: v for k, v in ENDPOINTS.items() if _version(version) >= ADDED_IN.get(k, MIN_VERSION)}
 
 
 def check_spec(spec: dict, endpoints: dict = None) -> list:
@@ -217,7 +230,7 @@ def main() -> int:
                 failed = True
     for version in versions:
         spec = yaml.load(_get(SPEC_URL.format(version)), getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-        problems = check_spec(spec, ENDPOINTS_V5 if version.startswith("5.") else ENDPOINTS)
+        problems = check_spec(spec, endpoints_for(version))
         fields = agent_fields(_get(AGENT_SOURCE_URL.format(version)).decode("utf-8"))
         problems += check_agent_select(fields, version.startswith("5."))
         print(f"{version}: {'ok' if not problems else ''}")

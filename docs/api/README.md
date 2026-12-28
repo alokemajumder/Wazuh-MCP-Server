@@ -1,6 +1,6 @@
 # Tool Reference
 
-Reference for the MCP tools exposed by Wazuh MCP Server 5.3.0. The server registers 62 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
+Reference for the MCP tools exposed by Wazuh MCP Server 5.3.0. The server registers 65 tools. `lookup_threat_intel` is added when `WAZUH_THREAT_INTEL=true`, and `list_wazuh_clusters` only in multi-cluster mode (see [Multi-cluster routing](#multi-cluster-routing)).
 
 Every parameter, type, default and limit on these pages is taken from the server's `tools/list` output and the handler code in `src/wazuh_mcp_server/server.py`. Example outputs were produced by running the real handlers against stubbed Wazuh Manager and Indexer responses.
 
@@ -36,6 +36,9 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `check_agent_health` | read | Manager API | [agents](agents.md#check_agent_health) |
 | `get_agent_processes` | read | Manager API | [agents](agents.md#get_agent_processes) |
 | `get_agent_ports` | read | Manager API | [agents](agents.md#get_agent_ports) |
+| `get_agent_services` | read | Manager API (4.14+), Indexer (5.x) | [agents](agents.md#get_agent_services) |
+| `get_agent_hotfixes` | read | Manager API (4.x), Indexer (5.x) | [agents](agents.md#get_agent_hotfixes) |
+| `get_agent_os` | read | Manager API (4.x), Indexer (5.x) | [agents](agents.md#get_agent_os) |
 | `get_agent_packages` | read | Manager API (4.x), Indexer (5.x) | [agents](agents.md#get_agent_packages) |
 | `search_installed_software` | read | Indexer, Manager API (coverage) | [agents](agents.md#search_installed_software) |
 | `get_agent_configuration` | read | Manager API | [agents](agents.md#get_agent_configuration) |
