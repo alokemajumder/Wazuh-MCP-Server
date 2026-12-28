@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `WAZUH_API_MAX_REQUESTS_PER_MINUTE` sets the outgoing Wazuh Manager limit independently of incoming HTTP limits. The default remains 100 calls per minute per cluster in each process. Startup logs show both limits (#220).
 - **Kubernetes example.** `deploy/kubernetes/` has Kustomize manifests for a single instance: a non-root Deployment with a read-only root filesystem, liveness on `/health` and readiness on `/ready`, a ConfigMap, a Secret, a ClusterIP Service and an optional Ingress with TLS. See [Operations](docs/OPERATIONS.md#kubernetes) (#180).
 - Grafana dashboard for the Prometheus metrics at `/metrics` (`deploy/grafana/wazuh-mcp-server.json`): request and error rate by endpoint, latency percentiles, tool calls, connections, sessions, cache hit ratio, and memory against `MAX_MEMORY_MB`. See [Grafana dashboard](docs/OPERATIONS.md#grafana-dashboard).
 

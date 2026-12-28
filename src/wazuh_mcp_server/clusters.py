@@ -52,6 +52,7 @@ from wazuh_mcp_server.config import (
     tls_verify,
     validate_port,
     validate_positive_int,
+    wazuh_api_rate_limit_from_env,
 )
 
 logger = logging.getLogger(__name__)
@@ -174,6 +175,7 @@ def _cluster_config(entry: Dict[str, Any]) -> WazuhConfig:
         wazuh_indexer_pass=resolved.get("indexer_pass"),
         wazuh_indexer_ssl=field("indexer_ssl", lambda: _as_bool(resolved.get("indexer_ssl"), True)),
         wazuh_indexer_verify_ssl=(ca_bundle or True) if verify_indexer else False,
+        max_requests_per_minute=wazuh_api_rate_limit_from_env(),
         request_timeout_seconds=field(
             "request_timeout_seconds",
             lambda: validate_positive_int(

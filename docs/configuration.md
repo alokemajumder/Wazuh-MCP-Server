@@ -173,12 +173,25 @@ The `OAUTH_IDP_*` settings are validated at startup whenever `OAUTH_IDP_ISSUER` 
 |----------|---------|-------------|
 | `ALLOWED_ORIGINS` | `https://claude.ai,http://localhost:3000` | Comma-separated origins used for both CORS and the `Origin` check on `/mcp` and `/`. Matching is exact, so `https://*.example.com` does not work. A request whose `Origin` header is not listed gets `403 Origin not allowed`. Requests without an `Origin` header are accepted. `*` is honoured only in development |
 | `TRUSTED_PROXIES` | *(none)* | Comma-separated proxy IPs whose `X-Forwarded-For`/`X-Real-IP` headers are trusted when working out the client IP for rate limiting. OAuth issuer derivation also trusts these addresses. Set it behind a reverse proxy |
-| `RATE_LIMIT_REQUESTS` | `100` | Requests per window, per client IP (positive integer), for every route except `/mcp`, `/`, `/sse` and the probes, for example `/auth/token` and `/oauth/*` |
+| `RATE_LIMIT_REQUESTS` | `100` | Incoming HTTP requests per window (positive integer). See below for how requests are grouped |
 | `RATE_LIMIT_WINDOW` | `60` | Window for `RATE_LIMIT_REQUESTS`, in seconds (1–86400) |
+| `WAZUH_API_MAX_REQUESTS_PER_MINUTE` | `100` | Outgoing Wazuh Manager API calls per rolling 60 seconds, per cluster in each server process. Startup requires a positive integer |
 
 `/mcp` and `/` apply `RATE_LIMIT_REQUESTS` per `RATE_LIMIT_WINDOW` to each authenticated principal and client IP; other routes apply it per client IP. Failed authentication attempts count against a per-IP bucket of the same size. Over-limit requests get `429 Rate limit exceeded` with a `Retry-After` header. Each request in a JSON-RPC batch counts against the limit. `/health`, `/ready` and `/metrics` are never rate limited.
 
 Request bodies are limited to 1 MiB, and to 16 KiB on `/auth/*` and `/oauth/*`. A body must arrive within 30 seconds, otherwise the request gets `408`. An `X-Correlation-ID` or `X-Request-ID` header is echoed back only if it is 1–64 letters, digits, `_`, `.` or `-`; otherwise the server generates one. Log records keep at most 8192 characters of any one string.
+
+### Outgoing Manager calls
+
+One MCP tool call can make several Manager calls. When the outgoing limit is reached, further calls wait for capacity. Cancelling a waiting call leaves its slot available. The client counts each Manager operation once, including any retries. Authentication and Indexer queries use no slots.
+
+For example, to accept up to 600 incoming requests per minute per principal and IP on `/mcp` while allowing 300 Manager calls per minute across those callers, set the following in `.env` and restart. The startup log shows both limits.
+
+```dotenv
+RATE_LIMIT_REQUESTS=600
+RATE_LIMIT_WINDOW=60
+WAZUH_API_MAX_REQUESTS_PER_MINUTE=300
+```
 
 ### Operational endpoints
 
