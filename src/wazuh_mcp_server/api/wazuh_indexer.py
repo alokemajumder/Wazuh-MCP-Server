@@ -502,7 +502,7 @@ class WazuhIndexerClient:
         reraise=True,
     )
     async def _search(
-        self, index: str, query: Dict[str, Any], size: int = 100, sort: Optional[list] = None
+        self, index: str, query: Dict[str, Any], size: int = 100, sort: Optional[list] = None, offset: int = 0
     ) -> Dict[str, Any]:
         """
         Execute a search query against the Wazuh Indexer with retry + circuit breaker.
@@ -516,13 +516,14 @@ class WazuhIndexerClient:
         Returns:
             Search results from the indexer
         """
+        page = (offset,) if offset else ()
         if self._circuit_breaker is not None:
-            return await self._circuit_breaker._call(self._execute_search, index, query, size, sort)
+            return await self._circuit_breaker._call(self._execute_search, index, query, size, sort, *page)
         # Fallback if circuit breaker not yet initialized (shouldn't happen in normal flow)
-        return await self._execute_search(index, query, size, sort)
+        return await self._execute_search(index, query, size, sort, *page)
 
     async def _execute_search(
-        self, index: str, query: Dict[str, Any], size: int = 100, sort: Optional[list] = None
+        self, index: str, query: Dict[str, Any], size: int = 100, sort: Optional[list] = None, offset: int = 0
     ) -> Dict[str, Any]:
         """Execute the actual search request (called within circuit breaker)."""
         await self._ensure_initialized()
@@ -534,6 +535,8 @@ class WazuhIndexerClient:
         body: Dict[str, Any] = {"query": query, "size": size, "track_total_hits": True}
         if sort:
             body["sort"] = sort
+        if offset:
+            body["from"] = offset
 
         try:
             response = await self.client.post(url, json=body, headers={"Content-Type": "application/json"})
@@ -1455,21 +1458,51 @@ class WazuhIndexerClient:
             raise ValueError(f"The Indexer refused the active-response request (HTTP {response.status_code}): {reason}")
         return response.json()
 
+    # A stable order, so that pages do not overlap
+    INVENTORY_SORT = {
+        "processes": ["process.pid", "process.name"],
+        "ports": ["source.port", "network.transport", "process.pid"],
+        "packages": ["package.name", "package.version", "package.architecture"],
+        "services": ["service.name", "service.id"],
+        "hotfixes": ["package.hotfix.name"],
+        "system": [],
+    }
+
     async def get_inventory(
-        self, kind: str, agent_id: str, limit: int = 100, filters: Optional[Dict[str, Any]] = None
+        self,
+        kind: str,
+        agent_id: str,
+        limit: int = 100,
+        filters: Optional[Dict[str, Any]] = None,
+        offset: int = 0,
+        contains: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """Syscollector inventory of one agent from wazuh-states-inventory-<kind>.
 
-        kind is "processes", "ports" or "packages"; filters are exact term matches on WCS
-        fields (e.g. {"process.pid": 42}). Items have the Manager API's 4.x shape.
+        kind is a key of wcs.INVENTORY_INDEX; filters are exact term matches on WCS
+        fields (e.g. {"process.pid": 42}) and contains are case-insensitive partial matches.
+        Items have the Manager API's 4.x shape. With an offset the records are sorted.
         """
-        adapters = {"processes": wcs.process_item, "ports": wcs.port_item, "packages": wcs.package_item}
+        adapters = {
+            "processes": wcs.process_item,
+            "ports": wcs.port_item,
+            "packages": wcs.package_item,
+            "services": wcs.service_item,
+            "hotfixes": wcs.hotfix_item,
+            "system": wcs.os_item,
+        }
         if kind not in adapters:
             raise ValueError(f"Unknown inventory kind {kind!r}")
         clauses: List[Dict[str, Any]] = [{"term": {wcs.AGENT_ID: agent_id}}]
         for field, value in (filters or {}).items():
             clauses.append({"term": {field: value}})
-        result = await self._search(wcs.INVENTORY_INDEX[kind], {"bool": {"filter": clauses}}, size=limit)
+        for field, text in (contains or {}).items():
+            escaped = re.sub(r"([\\*?])", r"\\\1", text)
+            clauses.append({"wildcard": {field: {"value": f"*{escaped}*", "case_insensitive": True}}})
+        sort = [{f: {"order": "asc", "missing": "_last"}} for f in self.INVENTORY_SORT[kind]] or None
+        result = await self._search(
+            wcs.INVENTORY_INDEX[kind], {"bool": {"filter": clauses}}, size=limit, sort=sort, offset=offset
+        )
         hits = result.get("hits", {})
         items = [adapters[kind](hit.get("_source") or {}) for hit in hits.get("hits", [])]
         return self._manager_list(items, self._total_hits(hits, len(items)))

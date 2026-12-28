@@ -30,6 +30,9 @@ INVENTORY_INDEX = {
     "processes": "wazuh-states-inventory-processes",
     "ports": "wazuh-states-inventory-ports",
     "packages": "wazuh-states-inventory-packages",
+    "services": "wazuh-states-inventory-services",
+    "hotfixes": "wazuh-states-inventory-hotfixes",
+    "system": "wazuh-states-inventory-system",
 }
 RULES_INDEX = "wazuh-threatintel-rules"
 
@@ -218,6 +221,61 @@ def port_item(source: Dict[str, Any]) -> Dict[str, Any]:
         "tx_queue": _get(source, "host.network.egress.queue"),
         "rx_queue": _get(source, "host.network.ingress.queue"),
         "inode": _get(source, "file.inode"),
+        "scan": _scan(source),
+    }
+
+
+def service_item(source: Dict[str, Any]) -> Dict[str, Any]:
+    """A wazuh-states-inventory-services document in the GET /syscollector/{id}/services shape (4.14)."""
+    service = dict(source.get("service") or {})
+    # 4.x names: starts_on_mount, target_type; 5.x nests them as starts.on_mount, target.type
+    for group, prefix in (("starts", "starts_"), ("target", "target_")):
+        for key, value in (service.pop(group, None) or {}).items():
+            service[prefix + key] = value
+    proc = source.get("process") or {}
+    process = {
+        "pid": proc.get("pid"),
+        "executable": proc.get("executable"),
+        "args": proc.get("args"),
+        "user_name": _get(proc, "user.name"),
+        "group_name": _get(proc, "group.name"),
+        "working_directory": proc.get("working_directory"),
+        "root_directory": proc.get("root_directory"),
+    }
+    item = {
+        "agent_id": _get(source, AGENT_ID),
+        "service": {k: v for k, v in service.items() if v is not None},
+        "process": {k: v for k, v in process.items() if v is not None},
+        "file": {"path": _get(source, "file.path")},
+        "log_file": {"path": _get(source, "log.file.path")},
+        "error_log_file": {"path": _get(source, "error.log.file.path")},
+        "scan": _scan(source),
+    }
+    return {k: v for k, v in item.items() if v not in ({}, {"path": None})}
+
+
+def hotfix_item(source: Dict[str, Any]) -> Dict[str, Any]:
+    """A wazuh-states-inventory-hotfixes document in the GET /syscollector/{id}/hotfixes shape."""
+    return {
+        "agent_id": _get(source, AGENT_ID),
+        "hotfix": _get(source, "package.hotfix.name"),
+        "scan": _scan(source),
+    }
+
+
+def os_item(source: Dict[str, Any]) -> Dict[str, Any]:
+    """A wazuh-states-inventory-system document in the GET /syscollector/{id}/os shape.
+
+    The 4.x `sysname`, `release` and `version` (uname) have no 5.x field; `os.kernel`,
+    `os.type` and `os.full` are 5.x fields the 4.x response does not have.
+    """
+    host = source.get("host") or {}
+    os_info = {k: v for k, v in (host.get("os") or {}).items() if v is not None}
+    return {
+        "agent_id": _get(source, AGENT_ID),
+        "hostname": host.get("hostname"),
+        "architecture": host.get("architecture"),
+        "os": os_info,
         "scan": _scan(source),
     }
 

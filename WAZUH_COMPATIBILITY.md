@@ -71,7 +71,7 @@ findings. On 5.x the tools read the Indexer instead and return the same response
 | Alerts | `wazuh-alerts-*` | `wazuh-findings-v5*`; `wazuh.agent.*`, `wazuh.rule.*`, `@timestamp`, `source.ip`, `destination.ip` |
 | FIM "deleted" evidence | FIM alerts in `wazuh-alerts-*` | FIM events in `wazuh-events-v5*` (`event.dataset: wazuh.fim`) |
 | Vulnerabilities | `wazuh-states-vulnerabilities-*` | `wazuh-states-vulnerabilities`; agent fields under `wazuh.agent` |
-| Processes, ports, packages | `GET /syscollector/{agent_id}/*` | `wazuh-states-inventory-processes`, `-ports`, `-packages` |
+| Processes, ports, packages, services, hotfixes, OS | `GET /syscollector/{agent_id}/*` | `wazuh-states-inventory-processes`, `-ports`, `-packages`, `-services`, `-hotfixes`, `-system` |
 | SCA | `GET /sca/{agent_id}`, `/sca/{agent_id}/checks/{policy_id}` | `wazuh-states-sca`, aggregated per policy |
 | Rules summary | `GET /rules` | `wazuh-threatintel-rules` |
 | Manager logs | `GET /manager/logs` | `GET /cluster/{node_id}/logs` |
@@ -153,7 +153,9 @@ from the Wazuh API specification; use them to build a least-privilege API user (
 | `GET /syscollector/{agent_id}/processes` | `syscollector:read` | `get_agent_processes`, `wazuh_check_process` |
 | `GET /syscollector/{agent_id}/ports` | `syscollector:read` | `get_agent_ports` |
 | `GET /syscollector/{agent_id}/packages` | `syscollector:read` | `get_agent_packages`, `check_vulnerability_pipeline` (agents without findings) |
-| `GET /syscollector/{agent_id}/os` | `syscollector:read` | `check_vulnerability_pipeline`: time of the agent's last inventory scan |
+| `GET /syscollector/{agent_id}/os` | `syscollector:read` | `get_agent_os`; `check_vulnerability_pipeline`: time of the agent's last inventory scan |
+| `GET /syscollector/{agent_id}/hotfixes` | `syscollector:read` | `get_agent_hotfixes` |
+| `GET /syscollector/{agent_id}/services` | `syscollector:read` | `get_agent_services`. The endpoint exists from Wazuh 4.14.0; on older releases the tool says so |
 | `GET /syscheck/{agent_id}` | `syscheck:read` | `wazuh_check_file_quarantine` |
 | `GET /sca/{agent_id}` | `sca:read` | `run_compliance_check`, `perform_risk_assessment`, `generate_security_report`, ISO 27001 dashboard and control detail |
 | `GET /sca/{agent_id}/checks/{policy_id}` | `sca:read` | `get_sca_policy_checks` |

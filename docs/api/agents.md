@@ -1,6 +1,6 @@
 # Agents
 
-Tools in the `agents` toolset. On Wazuh 4.x they read from the Wazuh Manager API and do not need the Indexer, except `search_installed_software` and `search_process_inventory`, which read the inventory indices on both versions. On Wazuh 5.x the process, port and package inventories come from the Indexer (`wazuh-states-inventory-*`), because 5.0 removed the syscollector endpoints.
+Tools in the `agents` toolset. On Wazuh 4.x they read from the Wazuh Manager API and do not need the Indexer, except `search_installed_software` and `search_process_inventory`, which read the inventory indices on both versions. On Wazuh 5.x the process, port, service, hotfix, OS and package inventories come from the Indexer (`wazuh-states-inventory-*`), because 5.0 removed the syscollector endpoints.
 
 | Tool | Purpose | Manager API endpoint |
 |------|---------|----------------------|
@@ -9,6 +9,9 @@ Tools in the `agents` toolset. On Wazuh 4.x they read from the Wazuh Manager API
 | [`check_agent_health`](#check_agent_health) | Status summary for one agent | `GET /agents` |
 | [`get_agent_processes`](#get_agent_processes) | Process inventory for one agent | `GET /syscollector/{agent_id}/processes` |
 | [`get_agent_ports`](#get_agent_ports) | Open-port inventory for one agent | `GET /syscollector/{agent_id}/ports` |
+| [`get_agent_services`](#get_agent_services) | Service inventory for one agent | `GET /syscollector/{agent_id}/services` |
+| [`get_agent_hotfixes`](#get_agent_hotfixes) | Installed Windows updates for one agent | `GET /syscollector/{agent_id}/hotfixes` |
+| [`get_agent_os`](#get_agent_os) | Operating system of one agent | `GET /syscollector/{agent_id}/os` |
 | [`get_agent_packages`](#get_agent_packages) | Installed version of one package on one agent | `GET /syscollector/{agent_id}/packages` |
 | [`search_installed_software`](#search_installed_software) | Which agents have a package, across the fleet | none (Indexer); `GET /agents` for coverage |
 | [`search_process_inventory`](#search_process_inventory) | Which agents run a process, across the fleet | none (Indexer); `GET /agents` for coverage |
@@ -20,7 +23,7 @@ Agent IDs are 1 to 5 digits and are zero-padded to three digits (`"3"` becomes `
 
 ## get_wazuh_agents
 
-Returns agents from the Manager API, optionally filtered by ID or status.
+Returns agents from the Manager API, optionally filtered by ID, status, OS platform, group or name, one page at a time.
 
 - **Scope:** `wazuh:read`
 - **Data source:** Manager API, `GET /agents`
@@ -31,11 +34,18 @@ Returns agents from the Manager API, optionally filtered by ID or status.
 |------|------|----------|---------|-------------|
 | `agent_id` | string | no | none | Agent ID; sent as `agents_list` |
 | `status` | string | no | none | `active`, `disconnected`, `never_connected`, `pending` |
+| `os_platform` | string | no | none | Platform as the Manager reports it (`windows`, `ubuntu`, `centos`, `darwin`); letters, digits, `. - _` |
+| `group` | string | no | none | Agent group name |
+| `name` | string | no | none | Exact agent name |
 | `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip |
+| `select` | array of strings | no | all fields | Field names, e.g. `["id", "name", "status", "os.name"]` |
 
 ### Notes
 
-- The Manager API response is returned unchanged: `data.affected_items` holds full agent records (`id`, `name`, `ip`, `status`, `os`, `version`, `lastKeepAlive`, `dateAdd`, `group`, `node_name` and other fields reported by the Manager), and `data.total_affected_items` is the Manager's total.
+- `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small. The 4.x Manager adds `agent_id` to every record whatever is selected.
+- Otherwise the Manager API response is returned unchanged: `data.affected_items` holds full agent records (`id`, `name`, `ip`, `status`, `os`, `version`, `lastKeepAlive`, `dateAdd`, `group`, `node_name` and other fields reported by the Manager), and `data.total_affected_items` is the Manager's total.
 
 ### Example
 
@@ -181,20 +191,33 @@ Agent Health:
 
 ## get_agent_processes
 
-Returns the syscollector process inventory for one agent.
+Returns the syscollector process inventory for one agent, one page at a time, optionally filtered.
 
 - **Scope:** `wazuh:read`
-- **Data source:** Manager API, `GET /syscollector/{agent_id}/processes`
+- **Data source:** Manager API, `GET /syscollector/{agent_id}/processes` (Wazuh 4.x); Indexer, `wazuh-states-inventory-processes` (Wazuh 5.x)
 
 ### Parameters
 
 | Name | Type | Required | Default | Constraints |
 |------|------|----------|---------|-------------|
 | `agent_id` | string | yes | | Agent ID |
+| `name` | string | no | | Exact process name, e.g. `w3wp.exe`. Letters, digits, spaces and `, - . + : _` |
+| `name_contains` | string | no | | Part of the name, any case. Letters, digits, spaces and `. - _` |
+| `pid` | integer | no | | Process ID |
+| `ppid` | integer | no | | Parent process ID |
+| `state` | string | no | | State as recorded, e.g. `S`, `R` |
+| `euser` | string | no | | Effective user. Wazuh 4.x only; 5.x does not record it and the call is refused |
 | `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip. On 5.x `offset + limit` may not exceed 10,000 |
+| `select` | array of strings | no | all fields | Field names, e.g. `["name", "pid", "ppid", "cmd", "scan.time"]` |
 
 ### Notes
 
+- `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small. The 4.x Manager adds `agent_id` to every record whatever is selected.
+- A busy server can hold more processes than one call returns (the limit is 1000). Without paging the rest was unreachable; `page.total_matches` shows how many there are.
+- The character limits on `name` and `name_contains` are the ones the 4.x Manager API accepts. For a name with other characters, such as parentheses, search for a part of it with `name_contains`.
+- To find which agents run a process, this tool needs one call per agent.
 - Syscollector is a periodic inventory, not a live process list. Each record's `scan.time` shows when it was collected.
 - The syscollector module must be enabled on the agent. On 4.x the Manager API response is returned unchanged. On 5.x the records are built from `wazuh-states-inventory-processes` with the same field names where 5.0 has the data (no `euser`, `vm_size` or `resident`).
 
@@ -240,20 +263,28 @@ Agent Processes:
 
 ## get_agent_ports
 
-Returns the syscollector network-port inventory for one agent.
+Returns the syscollector network-port inventory for one agent, one page at a time, optionally filtered.
 
 - **Scope:** `wazuh:read`
-- **Data source:** Manager API, `GET /syscollector/{agent_id}/ports`
+- **Data source:** Manager API, `GET /syscollector/{agent_id}/ports` (Wazuh 4.x); Indexer, `wazuh-states-inventory-ports` (Wazuh 5.x)
 
 ### Parameters
 
 | Name | Type | Required | Default | Constraints |
 |------|------|----------|---------|-------------|
 | `agent_id` | string | yes | | Agent ID |
+| `protocol` | string | no | | e.g. `tcp`, `udp`, `tcp6` |
+| `local_port` | integer | no | | 0 to 65535 |
+| `state` | string | no | | e.g. `listening` |
+| `process` | string | no | | Exact name of the owning process |
 | `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip. On 5.x `offset + limit` may not exceed 10,000 |
+| `select` | array of strings | no | all fields | Field names, e.g. `["local.port", "protocol", "process"]` |
 
 ### Notes
 
+- `page` is added to the Manager response: `total_matches`, `returned`, `offset`, `has_more` and `next_offset` (`null` on the last page). Filters apply before paging, so `total_matches` counts the matching records, not the whole inventory. To read everything, repeat the call with `offset` set to `page.next_offset` while `has_more` is true.
+- `select` returns only the named fields (at most 20; dotted names such as `scan.time` for nested ones), which keeps large pages small. The 4.x Manager adds `agent_id` to every record whatever is selected.
 - Like processes, ports come from the periodic syscollector inventory. On 4.x the Manager API response is returned unchanged; on 5.x the records are built from `wazuh-states-inventory-ports` in the same shape.
 
 ### Example
@@ -291,6 +322,151 @@ Agent Ports:
   },
   "message": "All selected items were returned",
   "error": 0
+}
+```
+
+---
+
+## get_agent_services
+
+Returns the syscollector service inventory for one agent: Windows services, systemd units on Linux, launchd jobs on macOS.
+
+- **Scope:** `wazuh:read`
+- **Data source:** Manager API, `GET /syscollector/{agent_id}/services` (Wazuh 4.14.0 and later); Indexer, `wazuh-states-inventory-services` (Wazuh 5.x)
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `agent_id` | string | yes | | Agent ID |
+| `name` | string | no | | Exact service name, e.g. `W3SVC`, `ssh.service`. Letters, digits, spaces and `. - _` |
+| `name_contains` | string | no | | Part of the name. Same characters |
+| `state` | string | no | | State as recorded, e.g. `RUNNING`, `STOPPED` (Windows), `active`, `inactive` (systemd) |
+| `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip. On 5.x `offset + limit` may not exceed 10,000 |
+| `select` | array of strings | no | all fields | Field names, e.g. `["service.name", "service.state", "service.start_type"]` |
+
+### Notes
+
+- Wazuh collects services from 4.14.0. On an older 4.x Manager the endpoint does not exist and the tool returns an error that says so. The agent must also be 4.14 or later to report them.
+- Records are nested: `service` (`name`, `description`, `state`, `sub_state`, `start_type`, `enabled`, `type`, `exit_code` and others), `process` (`pid`, `executable`, `user_name`) and `file.path`. Which fields are filled depends on the operating system.
+- On 4.x the endpoint has no filter parameters, so the filters are sent as a `q` query (`service.name=W3SVC;service.state=RUNNING`). The tool accepts letters, digits, spaces and `. - _` in these filters, the characters every supported Manager takes in `q`; for a name with others, such as `user@1000.service`, search for a part of it.
+- `name_contains` ignores case on 5.x. On 4.x it is the Manager's `~` operator.
+- `page` and `select` work as in [`get_agent_processes`](#get_agent_processes).
+- It is the periodic inventory: a service stopped since the last scan still shows its old state. `scan.time` is when the record was taken.
+
+### Example
+
+```json
+{"agent_id": "012", "name": "W3SVC", "select": ["service.name", "service.state", "service.start_type", "process.pid"]}
+```
+
+```text
+Agent Services:
+{
+  "data": {
+    "affected_items": [
+      {"service": {"name": "W3SVC", "state": "RUNNING", "start_type": "AUTO_START"}, "process": {"pid": 2456}}
+    ],
+    "total_affected_items": 1,
+    "total_failed_items": 0,
+    "failed_items": []
+  },
+  "page": {"total_matches": 1, "returned": 1, "offset": 0, "has_more": false, "next_offset": null}
+}
+```
+
+---
+
+## get_agent_hotfixes
+
+Returns the Windows updates (KB numbers) installed on one agent.
+
+- **Scope:** `wazuh:read`
+- **Data source:** Manager API, `GET /syscollector/{agent_id}/hotfixes` (Wazuh 4.x); Indexer, `wazuh-states-inventory-hotfixes` (Wazuh 5.x)
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `agent_id` | string | yes | | Agent ID |
+| `hotfix` | string | no | | One update, e.g. `KB5034441`. Letters, digits and `. - _` |
+| `limit` | integer | no | `100` | 1 to 1000 |
+| `offset` | integer | no | `0` | Records to skip |
+
+### Notes
+
+- Only Windows agents report hotfixes. For any other agent the result is an empty list, which does not mean that updates are missing.
+- With `hotfix`, an empty result on a Windows agent means that update is not in the inventory. Check `page.total_matches` without the filter first if the agent may have no inventory at all.
+- A cumulative update replaces earlier ones, so a host can be patched against a CVE without listing the KB an advisory names. For "is this host vulnerable to CVE-x" use [`get_wazuh_vulnerabilities`](vulnerabilities.md#get_wazuh_vulnerabilities), which Wazuh computes from the same inventory.
+- Each record is `hotfix` and `scan.time`.
+
+### Example
+
+```json
+{"agent_id": "012", "hotfix": "KB5034441"}
+```
+
+```text
+Agent Hotfixes:
+{
+  "data": {
+    "affected_items": [
+      {"hotfix": "KB5034441", "scan": {"id": 1795862734, "time": "2026-12-28T06:12:09+00:00"}}
+    ],
+    "total_affected_items": 1,
+    "total_failed_items": 0,
+    "failed_items": []
+  },
+  "page": {"total_matches": 1, "returned": 1, "offset": 0, "has_more": false, "next_offset": null}
+}
+```
+
+---
+
+## get_agent_os
+
+Returns the operating system of one agent as its last syscollector scan recorded it.
+
+- **Scope:** `wazuh:read`
+- **Data source:** Manager API, `GET /syscollector/{agent_id}/os` (Wazuh 4.x); Indexer, `wazuh-states-inventory-system` (Wazuh 5.x)
+
+### Parameters
+
+| Name | Type | Required | Default | Constraints |
+|------|------|----------|---------|-------------|
+| `agent_id` | string | yes | | Agent ID |
+| `select` | array of strings | no | all fields | Field names, e.g. `["os.name", "os.version", "os.build"]` |
+
+### Notes
+
+- [`get_wazuh_agents`](#get_wazuh_agents) also returns an `os` object, taken from the agent's registration. This tool reads the inventory, which adds the build number (the Windows patch level), the hostname and `scan.time`.
+- 4.x returns `hostname`, `architecture`, `os` (`name`, `version`, `major`, `minor`, `build`, `platform`, `codename`), and the kernel fields `sysname`, `release` and `version`. On 5.x the record is `hostname`, `architecture` and `os` (the same names plus `type`, `full`, `kernel`, `patch`, `display_version` where recorded); 5.x has no `sysname`, `release` or `version`.
+- One record, so there is no `page`. An empty list means the agent has no inventory yet.
+
+### Example
+
+```json
+{"agent_id": "012"}
+```
+
+```text
+Agent OS:
+{
+  "data": {
+    "affected_items": [
+      {
+        "agent_id": "012",
+        "hostname": "WEB-01",
+        "architecture": "x86_64",
+        "os": {"name": "Microsoft Windows Server 2019 Standard", "version": "10.0.17763.5329", "major": "10", "minor": "0", "build": "17763.5329"},
+        "scan": {"id": 1795862734, "time": "2026-12-28T06:12:09+00:00"}
+      }
+    ],
+    "total_affected_items": 1,
+    "total_failed_items": 0,
+    "failed_items": []
+  }
 }
 ```
 

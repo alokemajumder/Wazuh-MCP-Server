@@ -2057,6 +2057,57 @@ WRITE_SCOPE_TOOLS = frozenset(
     }
 )
 
+# Inventory and agent list filters. The exact filters go to the 4.x Manager, whose validator
+# accepts these characters only (api/api/validator.py: _alphanumeric_param, _query_param,
+# _group_names, _names); anything else would come back as HTTP 400.
+_EXACT_TEXT = (_re.compile(r"[\w,\-.+ :]{1,256}"), "letters, digits, spaces and , - . + : _")
+_CONTAINS_TEXT = (_re.compile(r"[\w.\- ]{1,128}"), "letters, digits, spaces and . - _")
+_PLATFORM_TEXT = (_re.compile(r"[A-Za-z0-9_.-]{1,32}"), "letters, digits and . - _")
+_GROUP_TEXT = (_re.compile(r"[A-Za-z0-9.\-_]{1,128}"), "letters, digits and . - _")
+_SELECT_FIELD = _re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,39}")
+MAX_INVENTORY_OFFSET = 1_000_000
+MAX_SELECT_FIELDS = 20
+
+
+def _inventory_text(arguments: Dict[str, Any], name: str, rule) -> Optional[str]:
+    value = arguments.get(name)
+    if value is None or value == "":
+        return None
+    pattern, allowed = rule
+    if not isinstance(value, str) or not value.strip() or not pattern.fullmatch(value):
+        raise ToolValidationError(name, f"invalid {name}", f"Use {allowed}")
+    return value.strip()
+
+
+def _inventory_number(arguments: Dict[str, Any], name: str, max_val: int = 2**32) -> Optional[int]:
+    if arguments.get(name) is None:
+        return None
+    return validate_limit(arguments.get(name), min_val=0, max_val=max_val, param_name=name)
+
+
+def _inventory_offset(arguments: Dict[str, Any]) -> int:
+    return validate_limit(
+        arguments.get("offset"), min_val=0, max_val=MAX_INVENTORY_OFFSET, default=0, param_name="offset"
+    )
+
+
+def _inventory_select(arguments: Dict[str, Any]) -> Optional[List[str]]:
+    value = arguments.get("select")
+    if value is None or value == []:
+        return None
+    if (
+        not isinstance(value, list)
+        or len(value) > MAX_SELECT_FIELDS
+        or not all(isinstance(f, str) and _SELECT_FIELD.fullmatch(f) for f in value)
+    ):
+        raise ToolValidationError(
+            "select",
+            "must be a list of field names",
+            f"Use at most {MAX_SELECT_FIELDS} names such as 'name' or 'scan.time'",
+        )
+    return list(dict.fromkeys(value))
+
+
 # time_range values as OpenSearch date math
 _TIMELINE_RANGES = {"1h": "1h", "6h": "6h", "12h": "12h", "24h": "24h", "1d": "24h", "7d": "7d", "30d": "30d"}
 
@@ -2087,6 +2138,9 @@ READ_SCOPE_TOOLS = frozenset(
         "check_agent_health",
         "get_agent_processes",
         "get_agent_ports",
+        "get_agent_services",
+        "get_agent_hotfixes",
+        "get_agent_os",
         "get_agent_packages",
         "search_installed_software",
         "search_process_inventory",
@@ -2401,7 +2455,10 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
         # Agent Management Tools (6 tools)
         {
             "name": "get_wazuh_agents",
-            "description": "Retrieve information about Wazuh agents",
+            "description": (
+                "List Wazuh agents, optionally filtered by status, OS platform, group or name. Results are paged: "
+                "page.total_matches is the whole count and page.next_offset continues the list"
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2411,7 +2468,21 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                         "enum": ["active", "disconnected", "never_connected", "pending"],
                         "description": "Filter by agent status",
                     },
+                    "os_platform": {"type": "string", "description": "Only this OS platform, e.g. windows, ubuntu"},
+                    "group": {"type": "string", "description": "Only agents in this group"},
+                    "name": {"type": "string", "description": "Exact agent name"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records; continue with page.next_offset from the result",
+                    },
+                    "select": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Return only these fields, e.g. ['id', 'name', 'status', 'os.name']",
+                    },
                 },
                 "required": [],
             },
@@ -2432,24 +2503,134 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
         },
         {
             "name": "get_agent_processes",
-            "description": "Get running processes from a specific Wazuh agent",
+            "description": (
+                "Get the process inventory of one Wazuh agent, optionally filtered by name, PID, parent PID, state "
+                "or user. Filters apply before paging. page.total_matches is the whole count; when page.has_more is "
+                "true, call again with offset set to page.next_offset"
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "name": {"type": "string", "description": "Exact process name, e.g. 'w3wp.exe'"},
+                    "name_contains": {"type": "string", "description": "Part of the process name, any case"},
+                    "pid": {"type": "integer", "minimum": 0, "description": "Process ID"},
+                    "ppid": {"type": "integer", "minimum": 0, "description": "Parent process ID"},
+                    "state": {"type": "string", "description": "Process state as recorded, e.g. 'S' or 'R'"},
+                    "euser": {"type": "string", "description": "Effective user (Wazuh 4.x only)"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records; continue with page.next_offset from the result",
+                    },
+                    "select": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Return only these fields, e.g. ['name', 'pid', 'ppid', 'cmd', 'scan.time']",
+                    },
                 },
                 "required": ["agent_id"],
             },
         },
         {
             "name": "get_agent_ports",
-            "description": "Get open ports from a specific Wazuh agent",
+            "description": (
+                "Get the open-port inventory of one Wazuh agent, optionally filtered by protocol, local port, state "
+                "or owning process. Filters apply before paging; page.next_offset continues the list"
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "protocol": {"type": "string", "description": "e.g. 'tcp', 'udp', 'tcp6'"},
+                    "local_port": {"type": "integer", "minimum": 0, "maximum": 65535},
+                    "state": {"type": "string", "description": "e.g. 'listening'"},
+                    "process": {"type": "string", "description": "Exact name of the owning process"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records; continue with page.next_offset from the result",
+                    },
+                    "select": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Return only these fields, e.g. ['local.port', 'protocol', 'process']",
+                    },
+                },
+                "required": ["agent_id"],
+            },
+        },
+        {
+            "name": "get_agent_services",
+            "description": (
+                "Get the service inventory of one Wazuh agent: Windows services, systemd units or launchd jobs "
+                "with their state, start type and executable, optionally filtered by name or state. Paged like "
+                "get_agent_processes. Needs Wazuh 4.14 or later"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "name": {"type": "string", "description": "Exact service name, e.g. 'W3SVC' or 'ssh.service'"},
+                    "name_contains": {"type": "string", "description": "Part of the service name"},
+                    "state": {"type": "string", "description": "State as recorded, e.g. 'RUNNING' or 'active'"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records; continue with page.next_offset from the result",
+                    },
+                    "select": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Return only these fields, e.g. ['service.name', 'service.state', 'service.start_type']",
+                    },
+                },
+                "required": ["agent_id"],
+            },
+        },
+        {
+            "name": "get_agent_hotfixes",
+            "description": (
+                "Get the Windows updates (KB numbers) installed on one Wazuh agent, or check for one KB. Empty "
+                "for agents that are not Windows. Paged like get_agent_processes"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "hotfix": {"type": "string", "description": "Only this update, e.g. 'KB5034441'"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "Skip this many records; continue with page.next_offset from the result",
+                    },
+                },
+                "required": ["agent_id"],
+            },
+        },
+        {
+            "name": "get_agent_os",
+            "description": (
+                "Get the operating system of one Wazuh agent as its last inventory scan recorded it: name, "
+                "version, build, architecture, hostname and the scan time"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "ID of the agent"},
+                    "select": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Return only these fields, e.g. ['os.name', 'os.version', 'os.build']",
+                    },
                 },
                 "required": ["agent_id"],
             },
@@ -3692,8 +3873,14 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             agent_id = validate_agent_id(arguments.get("agent_id"))
             status = validate_agent_status(arguments.get("status"))
             limit = validate_limit(arguments.get("limit"), max_val=1000)
-
-            result = await wazuh_client.get_agents(agent_id=agent_id, status=status, limit=limit)
+            filters = {
+                "os.platform": _inventory_text(arguments, "os_platform", _PLATFORM_TEXT),
+                "group": _inventory_text(arguments, "group", _GROUP_TEXT),
+                "name": _inventory_text(arguments, "name", _EXACT_TEXT),
+            }
+            result = await wazuh_client.list_agents(
+                agent_id, status, limit, _inventory_offset(arguments), filters, _inventory_select(arguments)
+            )
             _success = True
             return _tool_result(f"Wazuh Agents:\n{json.dumps(result, indent=2, default=str)}")
 
@@ -3711,16 +3898,68 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
         elif tool_name == "get_agent_processes":
             agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
             limit = validate_limit(arguments.get("limit"), max_val=1000)
-            result = await wazuh_client.get_agent_processes(agent_id, limit)
+            filters = {
+                "name": _inventory_text(arguments, "name", _EXACT_TEXT),
+                "pid": _inventory_number(arguments, "pid"),
+                "ppid": _inventory_number(arguments, "ppid"),
+                "state": _inventory_text(arguments, "state", _EXACT_TEXT),
+                "euser": _inventory_text(arguments, "euser", _EXACT_TEXT),
+            }
+            result = await wazuh_client.get_agent_processes(
+                agent_id,
+                limit,
+                _inventory_offset(arguments),
+                filters,
+                _inventory_text(arguments, "name_contains", _CONTAINS_TEXT),
+                _inventory_select(arguments),
+            )
             _success = True
             return _tool_result(f"Agent Processes:\n{json.dumps(result, indent=2, default=str)}")
 
         elif tool_name == "get_agent_ports":
             agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
             limit = validate_limit(arguments.get("limit"), max_val=1000)
-            result = await wazuh_client.get_agent_ports(agent_id, limit)
+            filters = {
+                "protocol": _inventory_text(arguments, "protocol", _PLATFORM_TEXT),
+                "local.port": _inventory_number(arguments, "local_port", 65535),
+                "state": _inventory_text(arguments, "state", _EXACT_TEXT),
+                "process": _inventory_text(arguments, "process", _EXACT_TEXT),
+            }
+            result = await wazuh_client.get_agent_ports(
+                agent_id, limit, _inventory_offset(arguments), filters, _inventory_select(arguments)
+            )
             _success = True
             return _tool_result(f"Agent Ports:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_agent_services":
+            agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
+            limit = validate_limit(arguments.get("limit"), max_val=1000)
+            result = await wazuh_client.get_agent_services(
+                agent_id,
+                limit,
+                _inventory_offset(arguments),
+                _inventory_text(arguments, "name", _CONTAINS_TEXT),
+                _inventory_text(arguments, "name_contains", _CONTAINS_TEXT),
+                _inventory_text(arguments, "state", _CONTAINS_TEXT),
+                _inventory_select(arguments),
+            )
+            _success = True
+            return _tool_result(f"Agent Services:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_agent_hotfixes":
+            agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
+            limit = validate_limit(arguments.get("limit"), max_val=1000)
+            result = await wazuh_client.get_agent_hotfixes(
+                agent_id, limit, _inventory_offset(arguments), _inventory_text(arguments, "hotfix", _PLATFORM_TEXT)
+            )
+            _success = True
+            return _tool_result(f"Agent Hotfixes:\n{json.dumps(result, indent=2, default=str)}")
+
+        elif tool_name == "get_agent_os":
+            agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
+            result = await wazuh_client.get_agent_os(agent_id, _inventory_select(arguments))
+            _success = True
+            return _tool_result(f"Agent OS:\n{json.dumps(result, indent=2, default=str)}")
 
         elif tool_name == "get_agent_packages":
             agent_id = validate_agent_id(arguments.get("agent_id"), required=True)
