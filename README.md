@@ -412,6 +412,7 @@ Thanks to everyone who has contributed code, reviews, bug reports and design fee
 | <img src="https://github.com/Sultanast01.png" width="40" height="40" style="border-radius: 50%"/> | [@Sultanast01](https://github.com/Sultanast01) | 💻 Code, 🔀 PRs |
 | <img src="https://github.com/DrRSatzteil.png" width="40" height="40" style="border-radius: 50%"/> | [@DrRSatzteil](https://github.com/DrRSatzteil) | 🔀 PRs |
 | <img src="https://github.com/MilkyWay88.png" width="40" height="40" style="border-radius: 50%"/> | [@MilkyWay88](https://github.com/MilkyWay88) | 🔀 PRs |
+| <img src="https://github.com/slavaolesik.png" width="40" height="40" style="border-radius: 50%"/> | [@slavaolesik](https://github.com/slavaolesik) | 🔀 PRs |
 | <img src="https://github.com/taylorwalton.png" width="40" height="40" style="border-radius: 50%"/> | [@taylorwalton](https://github.com/taylorwalton) | 🔀 PRs |
 | <img src="https://github.com/4lexk.png" width="40" height="40" style="border-radius: 50%"/> | [@4lexk](https://github.com/4lexk) | 🐛 Issues |
 | <img src="https://github.com/andreaconsadoriw.png" width="40" height="40" style="border-radius: 50%"/> | [@andreaconsadoriw](https://github.com/andreaconsadoriw) | 🐛 Issues |
