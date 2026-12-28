@@ -322,6 +322,37 @@ class TestSecurityReport:
         assert agents["total"] == 1200 and agents["status_counted_for"] == 500
         assert any("500 of 1200 agents" in i["reason"] for i in issues)
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("total,all_clear", [(5000, False), (1, True)])
+    async def test_sampled_alerts_are_not_an_all_clear(self, total, all_clear):
+        class Indexer:
+            async def get_alerts(self, **kwargs):
+                return {"data": {"affected_items": [{"rule": {"level": 3}}], "total_affected_items": total}}
+
+            async def get_vulnerability_summary(self):
+                return {"data": {"critical": 0}}
+
+        client = _client()
+
+        async def fake_request(method, endpoint, **kwargs):
+            return {"data": {"affected_items": [], "total_affected_items": 0}}
+
+        async def no_threats(**kwargs):
+            return {"data": {"threats": []}}
+
+        client._request = fake_request
+        client._indexer_client = Indexer()
+        client.get_top_security_threats = no_threats
+        token = completeness.begin()
+        try:
+            report = (await client.generate_security_report("daily", True))["data"]
+            issues = completeness.issues()
+        finally:
+            completeness.end(token)
+        actions = " ".join(r["action"] for r in report["sections"]["recommendations"])
+        assert ("No critical issues detected" in actions) is all_clear
+        assert any("newest 1 of 5000 alerts" in i["reason"] for i in issues) is not all_clear
+
 
 class TestStatusChecks:
     @pytest.mark.asyncio

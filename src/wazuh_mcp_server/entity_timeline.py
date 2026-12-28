@@ -379,7 +379,7 @@ async def build_timeline(
 ) -> Dict[str, Any]:
     """The timeline of one entity. `client` is a WazuhClient with an Indexer configured."""
     entity = (entity_type, value)
-    major = 5 if await client.is_v5() else 4
+    major = 5 if await client.data_is_v5() else 4
     indexer = client._indexer_client
     index = wcs.FINDINGS_INDEX if major >= 5 else ALERTS_INDEX
     body = build_body(major, entity, start, end, limit, case_insensitive)

@@ -661,6 +661,12 @@ async def lifespan(app: FastAPI):
     logger.info(f"🔗 Wazuh Host: {get_config().WAZUH_HOST}")
     logger.info(f"🌐 CORS Origins: {get_config().ALLOWED_ORIGINS}")
     logger.info(f"🔐 Auth Mode: {get_config().AUTH_MODE}")
+    logger.info(
+        "Rate limits per process: incoming MCP HTTP %d requests per %ds, outgoing Wazuh Manager API %d/min per cluster",
+        rate_limiter.max_requests,
+        rate_limiter.window_seconds,
+        wazuh_config.max_requests_per_minute,
+    )
 
     # Log Indexer configuration status
     cfg = get_config()
@@ -901,6 +907,7 @@ wazuh_config = WazuhConfig(
     wazuh_indexer_verify_ssl=config.wazuh_indexer_tls_verify,
     request_timeout_seconds=config.REQUEST_TIMEOUT_SECONDS,
     max_connections=config.MAX_CONNECTIONS,
+    max_requests_per_minute=config.WAZUH_API_MAX_REQUESTS_PER_MINUTE,
     max_alerts_per_query=config.MAX_ALERTS_PER_QUERY,
 )
 
@@ -4017,7 +4024,7 @@ async def handle_tools_call(params: Dict[str, Any], session: MCPSession) -> Dict
             indexer = getattr(wazuh_client, "_indexer_client", None)
             if indexer is None:
                 raise IndexerNotConfiguredError()
-            result = await check_index_schema(indexer, await wazuh_client.is_v5())
+            result = await check_index_schema(indexer, await wazuh_client.data_is_v5())
             _success = True
             return _tool_result(f"Index Schema:\n{json.dumps(result, indent=2, default=str)}")
 

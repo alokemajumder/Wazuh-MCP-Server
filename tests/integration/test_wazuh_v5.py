@@ -1017,11 +1017,30 @@ class TestUnknownVersion:
         assert [i for i, _ in backend.searches] == [wcs.FINDINGS_INDEX, wcs.FINDINGS_INDEX, wcs.ACTIVE_RESPONSES_INDEX]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "name,arguments",
+        [
+            ("get_entity_timeline", {"entity_type": "ip", "value": "203.0.113.9"}),
+            ("get_attack_chains", {}),
+            ("check_index_schema", {}),
+        ],
+    )
+    async def test_investigation_tools_use_the_5x_layout(self, monkeypatch, name, arguments):
+        backend = Backend(indexer={wcs.FINDINGS_INDEX: {**EMPTY_HITS, "_shards": {"total": 3}}})
+        self._manager_down(monkeypatch, backend)
+        error, text = await call(monkeypatch, backend, name, arguments)
+        assert not error, text
+        assert payload(text)["data"]["wazuh_major_version"] == 5
+        read = [i for i, _ in backend.searches] + [p for _, p, _ in backend.requests]
+        assert any(wcs.FINDINGS_INDEX in r for r in read[1:])  # the first read detects the layout
+        assert not any("wazuh-alerts" in r for r in read)
+
+    @pytest.mark.asyncio
     async def test_without_an_indexer_the_check_refuses(self, monkeypatch):
         backend = Backend(with_indexer=False)
         self._manager_down(monkeypatch, backend)
         with pytest.raises(client_module.WazuhVersionUnknown):
-            await backend.client._ar_history_is_v5()
+            await backend.client.data_is_v5()
 
     @pytest.mark.asyncio
     async def test_a_set_version_needs_no_manager(self, monkeypatch):

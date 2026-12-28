@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`search_installed_software`** (#173): which agents have software matching a name, vendor, architecture or OS, in one Indexer query for the whole fleet. Partial names are case-insensitive, results page with `limit` and `offset`, and `group_by` returns fleet-wide counts per package, version or agent. The result also counts the agents in scope that have no package inventory, so "not found" is not read as "not installed". Reads `wazuh-states-inventory-packages*`, which Wazuh writes from 4.13 on; needs `WAZUH_INDEXER_HOST`. See [agents](docs/api/agents.md#search_installed_software).
+- `WAZUH_API_MAX_REQUESTS_PER_MINUTE` sets the outgoing Wazuh Manager limit independently of incoming HTTP limits. The default remains 100 calls per minute per cluster in each process. Startup logs show both limits (#220).
 - **Kubernetes example.** `deploy/kubernetes/` has Kustomize manifests for a single instance: a non-root Deployment with a read-only root filesystem, liveness on `/health` and readiness on `/ready`, a ConfigMap, a Secret, a ClusterIP Service and an optional Ingress with TLS. See [Operations](docs/OPERATIONS.md#kubernetes) (#180).
 - Grafana dashboard for the Prometheus metrics at `/metrics` (`deploy/grafana/wazuh-mcp-server.json`): request and error rate by endpoint, latency percentiles, tool calls, connections, sessions, cache hit ratio, and memory against `MAX_MEMORY_MB`. See [Grafana dashboard](docs/OPERATIONS.md#grafana-dashboard).
 
@@ -23,8 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lookup_threat_intel` attached the note "The providers' answers do not support a verdict; read each provider's detail." to `malicious` and `suspicious` results. That note is now added only when the combined verdict is `inconclusive` and at least one provider had data.
 - A local vulnerability feed (`WAZUH_VULN_KEV_URL`, `WAZUH_VULN_EPSS_URL`) given as a Windows path such as `C:\feeds\kev.json` or as a `file:///C:/...` URL could not be read, so priorities that need it came back `unknown`. Percent-encoding in `file://` URLs, such as `%20`, is now decoded on every platform.
 - `/ready` stayed `200` when Redis went down after startup, although session requests were already answered with `503`. It now returns `503`, as documented.
+- `generate_security_report` counted severities on the newest 500 alerts without saying so, and could recommend "No critical issues detected" from that sample. A larger period is now reported as partial.
 - On Wazuh 5.x, `check_blocked_ip` without an `agent_id` left waiting fleet-wide block requests out of `pending_requests`.
 - `run_compliance_check` and `get_iso27001_dashboard` counted SCA checks that do not apply to a host as not passed, so a policy Wazuh scores 100 could show as 50 and fail. Both now score applicable checks only (passed + failed), like Wazuh and `get_sca_policy_checks`.
+- On Wazuh 5.x with the Manager unreachable, `get_entity_timeline`, `get_attack_chains` and `check_index_schema` looked for 4.x indices and reported no data or missing indices. They now read the layout from the Indexer, like the alert tools.
 - A cancelled request raised `UnboundLocalError` in the monitoring middleware instead of passing the cancellation on. It is now counted with status `499` in the request metrics.
 
 ## [5.3.0] - 2026-12-19

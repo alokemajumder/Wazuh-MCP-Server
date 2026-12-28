@@ -247,7 +247,7 @@ class _Client:
         indexer._aggregate = aggregate
         self._indexer_client = indexer
 
-    async def is_v5(self):
+    async def data_is_v5(self):
         return self._v5
 
     async def get_agents(self, agent_id=None, limit=100, **_):

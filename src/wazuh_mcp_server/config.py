@@ -20,6 +20,7 @@ class ConfigurationError(Exception):
 
 _TRUE_TOKENS = frozenset({"1", "true", "yes", "y", "on"})
 _FALSE_TOKENS = frozenset({"0", "false", "no", "n", "off", ""})
+DEFAULT_WAZUH_API_MAX_REQUESTS_PER_MINUTE = 100
 
 
 def tls_verify(value: Union[bool, str]) -> Union[bool, ssl.SSLContext]:
@@ -92,6 +93,12 @@ def validate_positive_int(value: str, name: str, max_val: Optional[int] = None) 
         return num
     except ValueError:
         raise ConfigurationError(f"{name} must be a valid integer, got '{value}'")
+
+
+def wazuh_api_rate_limit_from_env() -> int:
+    """Read the outgoing Manager limit shared by all cluster configurations."""
+    name = "WAZUH_API_MAX_REQUESTS_PER_MINUTE"
+    return validate_positive_int(os.getenv(name, str(DEFAULT_WAZUH_API_MAX_REQUESTS_PER_MINUTE)), name)
 
 
 def parse_ip_allowlist(raw: Optional[str], name: str) -> Tuple[str, ...]:
@@ -226,6 +233,7 @@ class WazuhConfig:
     request_timeout_seconds: int = 30
     max_alerts_per_query: int = 1000
     max_connections: int = 10
+    max_requests_per_minute: int = DEFAULT_WAZUH_API_MAX_REQUESTS_PER_MINUTE
 
     @classmethod
     def from_env(cls) -> "WazuhConfig":
@@ -289,6 +297,7 @@ class WazuhConfig:
             request_timeout_seconds=safe_int_env("REQUEST_TIMEOUT_SECONDS", "30", min_val=1, max_val=300),
             max_alerts_per_query=safe_int_env("MAX_ALERTS_PER_QUERY", "1000", min_val=1, max_val=10000),
             max_connections=safe_int_env("MAX_CONNECTIONS", "10", min_val=1, max_val=100),
+            max_requests_per_minute=wazuh_api_rate_limit_from_env(),
         )
 
         return config
@@ -365,6 +374,7 @@ class ServerConfig:
     # Wazuh client tuning (applied to the WazuhClient built in server.py)
     REQUEST_TIMEOUT_SECONDS: int = 30
     MAX_CONNECTIONS: int = 10
+    WAZUH_API_MAX_REQUESTS_PER_MINUTE: int = DEFAULT_WAZUH_API_MAX_REQUESTS_PER_MINUTE
     MAX_ALERTS_PER_QUERY: int = 1000
 
     # Session store bounds (see server._enforce_session_bounds)
@@ -567,6 +577,7 @@ class ServerConfig:
                 os.getenv("REQUEST_TIMEOUT_SECONDS", "30"), "REQUEST_TIMEOUT_SECONDS", max_val=300
             ),
             MAX_CONNECTIONS=validate_positive_int(os.getenv("MAX_CONNECTIONS", "10"), "MAX_CONNECTIONS", max_val=100),
+            WAZUH_API_MAX_REQUESTS_PER_MINUTE=wazuh_api_rate_limit_from_env(),
             MAX_ALERTS_PER_QUERY=validate_positive_int(
                 os.getenv("MAX_ALERTS_PER_QUERY", "1000"), "MAX_ALERTS_PER_QUERY", max_val=10000
             ),

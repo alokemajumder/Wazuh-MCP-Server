@@ -241,11 +241,10 @@ class WazuhClient:
         self._version_probed_at: Optional[float] = None
         self._version_lock = asyncio.Lock()
         self._local_node: Optional[str] = None
-        # Rate limiting with O(1) deque operations
         self._rate_limiter = asyncio.Semaphore(config.max_connections)
-        self._request_times: deque = deque(maxlen=200)  # Pre-sized deque for efficiency
-        self._max_requests_per_minute = getattr(config, "max_requests_per_minute", 100)
-        self._rate_limit_enabled = True
+        self._rate_limit_lock = asyncio.Lock()
+        self._max_requests_per_minute = config.max_requests_per_minute
+        self._request_times: deque[float] = deque()
         # Response caching for static data (bounded OrderedDict for O(1) eviction)
         self._cache: OrderedDict[str, Tuple[float, Dict[str, Any]]] = OrderedDict()
         self._cache_ttl = 300  # 5 minutes for static data
@@ -829,32 +828,24 @@ class WazuhClient:
         return await self._request("GET", f"/agents/{agent_id}/stats/{component}")
 
     async def _rate_limit_check(self) -> None:
-        """Check and enforce rate limiting using efficient O(1) deque operations."""
-        current_time = time.time()
-
-        # Remove requests older than 1 minute from front of deque (O(1) per removal)
-        while self._request_times and current_time - self._request_times[0] >= 60:
-            self._request_times.popleft()
-
-        # Check if we're hitting the rate limit
-        if len(self._request_times) >= self._max_requests_per_minute:
-            # Calculate how long to wait before the oldest request expires
-            oldest_request_time = self._request_times[0]
-            sleep_time = 60 - (current_time - oldest_request_time)
-
-            if sleep_time > 0:
-                logger.warning(
-                    f"Rate limit reached ({self._max_requests_per_minute}/min). Waiting {sleep_time:.1f}s..."
-                )
-                await asyncio.sleep(sleep_time)
-
-                # Clean up expired requests after waiting
-                current_time = time.time()
-                while self._request_times and current_time - self._request_times[0] >= 60:
+        """Admit one Manager call in a rolling 60-second window."""
+        # Only the first waiter sleeps. Cancellation releases the lock without
+        # spending a slot, and the lock is released before any network I/O.
+        async with self._rate_limit_lock:
+            while True:
+                now = time.monotonic()
+                while self._request_times and now - self._request_times[0] >= 60:
                     self._request_times.popleft()
 
-        # Record this request time (O(1) append)
-        self._request_times.append(current_time)
+                if len(self._request_times) < self._max_requests_per_minute:
+                    self._request_times.append(now)
+                    return
+
+                delay = 60 - (now - self._request_times[0])
+                logger.warning(
+                    "Wazuh API rate limit reached (%d/min). Waiting %.1fs...", self._max_requests_per_minute, delay
+                )
+                await asyncio.sleep(delay)
 
     async def _request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
         """Make authenticated request to Wazuh API with rate limiting, circuit breaker, and retry logic.
@@ -1811,6 +1802,8 @@ class WazuhClient:
                     "by_severity": level_dist,
                     "time_range": tr,
                 }
+                if truncated:
+                    _missing("alerts", f"severities counted for the newest {len(alerts)} of {total_alerts} alerts")
             except Exception as e:
                 report["sections"]["alerts"] = {"error": str(e)}
                 _missing("alerts", f"failed: {e}")
@@ -3245,8 +3238,8 @@ class WazuhClient:
     # Verification Tools
     # =========================================================================
 
-    async def _ar_history_is_v5(self) -> bool:
-        """Whether active-response history is in wazuh-active-responses (5.x) rather than in alerts (4.x)."""
+    async def data_is_v5(self) -> bool:
+        """Whether the Indexer holds the 5.x layout, asking its indices while the Manager can't tell."""
         try:
             return await self.api_major_version(strict=True) >= 5
         except WazuhVersionUnknown:
@@ -3296,7 +3289,7 @@ class WazuhClient:
         nothing and reported a blocked IP as not blocked. Bounded to a recent window so a block
         that already expired long ago isn't reported as still active.
         """
-        v5 = await self._ar_history_is_v5()
+        v5 = await self.data_is_v5()
         if not self._indexer_client:
             raise IndexerNotConfiguredError()
         # Same canonical form the block tools send (::ffff:1.2.3.4 is blocked as 1.2.3.4)
@@ -3347,7 +3340,7 @@ class WazuhClient:
 
     async def check_agent_isolation(self, agent_id: str) -> Dict[str, Any]:
         """Check agent isolation status by examining agent connectivity and alert history."""
-        v5 = await self._ar_history_is_v5()
+        v5 = await self.data_is_v5()
         result = await self._request("GET", "/agents", params={"agents_list": agent_id, "select": "id,name,status"})
         agents = result.get("data", {}).get("affected_items", [])
         if not agents:
@@ -3436,7 +3429,7 @@ class WazuhClient:
 
     async def check_user_status(self, agent_id: str, username: str) -> Dict[str, Any]:
         """Check user account status by searching active response alerts via Elasticsearch."""
-        if await self._ar_history_is_v5():
+        if await self.data_is_v5():
             matches, _ = await self._v5_responses(
                 "now-24h",
                 agent_id,

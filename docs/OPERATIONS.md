@@ -301,6 +301,7 @@ curl -s -X DELETE $BASE/mcp -H "Authorization: Bearer $TOKEN" -H "MCP-Session-Id
 | `MAX_SESSIONS` / `MAX_SESSIONS_PER_PRINCIPAL` | `.env` | `1000` / `100` | In-memory session caps; the least recently active sessions are evicted beyond them |
 | `MAX_TOOL_RESPONSE_CHARS` | `.env` | `1000000` | Cap on a single tool result |
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW` | `.env` | `100` / `60` | Sliding-window limit: per principal and client IP on `/mcp` and `/`, per IP on other routes |
+| `WAZUH_API_MAX_REQUESTS_PER_MINUTE` | `.env` | `100` | [Outgoing Manager calls](configuration.md#outgoing-manager-calls) per rolling minute per cluster in each process. Calls wait when the window is full |
 
 ---
 
