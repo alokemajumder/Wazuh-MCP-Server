@@ -38,10 +38,19 @@ MIN_VERSION = (4, 8, 0)
 ENDPOINTS = {
     ("post", "/security/user/authenticate"): ((), ()),
     ("get", "/"): ((), ()),
-    ("get", "/agents"): (("agents_list", "limit", "offset", "select", "status"), ("agent:read",)),
+    ("get", "/agents"): (
+        ("agents_list", "group", "limit", "name", "offset", "os.platform", "select", "status"),
+        ("agent:read",),
+    ),
     ("get", "/groups/{group_id}/configuration"): ((), ("group:read",)),
-    ("get", "/syscollector/{agent_id}/processes"): (("limit", "q"), ("syscollector:read",)),
-    ("get", "/syscollector/{agent_id}/ports"): (("limit",), ("syscollector:read",)),
+    ("get", "/syscollector/{agent_id}/processes"): (
+        ("euser", "limit", "name", "offset", "pid", "ppid", "q", "select", "state"),
+        ("syscollector:read",),
+    ),
+    ("get", "/syscollector/{agent_id}/ports"): (
+        ("limit", "local.port", "offset", "process", "protocol", "select", "state"),
+        ("syscollector:read",),
+    ),
     ("get", "/syscollector/{agent_id}/packages"): (("architecture", "limit", "name"), ("syscollector:read",)),
     ("get", "/syscollector/{agent_id}/os"): ((), ("syscollector:read",)),
     ("get", "/syscheck/{agent_id}"): (("q",), ("syscheck:read",)),
@@ -67,7 +76,10 @@ ENDPOINTS = {
 ENDPOINTS_V5 = {
     ("post", "/security/user/authenticate"): ((), ()),
     ("get", "/"): ((), ()),
-    ("get", "/agents"): (("agents_list", "limit", "offset", "select", "status"), ("agent:read",)),
+    ("get", "/agents"): (
+        ("agents_list", "group", "limit", "name", "offset", "os.platform", "select", "status"),
+        ("agent:read",),
+    ),
     ("get", "/groups/{group_id}/configuration"): ((), ("group:read",)),
     ("get", "/cluster/healthcheck"): ((), ("cluster:read",)),
     ("get", "/cluster/nodes"): ((), ("cluster:read",)),
