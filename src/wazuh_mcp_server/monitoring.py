@@ -251,6 +251,7 @@ def setup_monitoring_middleware():
         path = request.url.path
 
         # Process request
+        status_code = 499  # client closed request: a cancellation skips both branches below
         try:
             response = await call_next(request)
             status_code = response.status_code

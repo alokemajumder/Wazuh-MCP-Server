@@ -4,6 +4,7 @@ Regression tests for the second September 2026 audit (tools, active response, ru
 Each test pins a defect that was reproduced before it was fixed.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -400,6 +401,24 @@ class TestReadyWithRedis:
             monkeypatch.setattr(mcp_server, "_ready_cache", None)
             async with _http() as client:
                 assert (await client.get("/ready")).status_code == expected
+
+
+class TestCancelledRequest:
+    @pytest.mark.asyncio
+    async def test_cancellation_passes_through_the_monitoring_middleware(self):
+        from starlette.requests import Request
+
+        from wazuh_mcp_server.monitoring import REQUEST_COUNT, setup_monitoring_middleware
+
+        async def cancelled(request):
+            raise asyncio.CancelledError()
+
+        request = Request({"type": "http", "method": "GET", "path": "/health", "headers": []})
+        counter = REQUEST_COUNT.labels(method="GET", endpoint="/health", status_code=499)
+        before = counter._value.get()
+        with pytest.raises(asyncio.CancelledError):
+            await setup_monitoring_middleware()(request, cancelled)
+        assert counter._value.get() == before + 1
 
 
 class TestDeployVerdictGaps:

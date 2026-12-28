@@ -534,8 +534,22 @@ class TestComplianceHonesty:
         data = (await client.get_iso27001_dashboard())["data"]
         sca_controls = [c for c in data["controls"] if c["data_source"] == "sca" and c["status"] != "no_data"]
         assert sca_controls and all(c["score"] == 100 and c["status"] == "pass" for c in sca_controls)
+        assert all(c["evidence_count"] == 50 for c in sca_controls)
         device = data["endpoint_device_panel"]["devices"][0]
         assert device["sca_score"] == 100 and device["sca_status"] == "pass"
+
+    def test_failed_checks_count_and_no_applicable_checks_give_no_coverage(self):
+        from wazuh_mcp_server.api.wazuh_client import WazuhClient
+
+        def coverage(passed, failed):
+            policy = {**self.NOT_APPLICABLE_POLICY, "pass": passed, "fail": failed}
+            agent_data = [{"agent_id": "001", "agent_name": "web-01", "sca_items": [policy]}]
+            return WazuhClient._format_compliance_result("ISO27001", ["cis"], agent_data)["data"][
+                "hardening_coverage_pct"
+            ]
+
+        assert coverage(20, 30) == 40
+        assert coverage(0, 0) is None
 
     @pytest.mark.asyncio
     async def test_iso_dashboard_surfaces_coverage_not_passfail(self):
