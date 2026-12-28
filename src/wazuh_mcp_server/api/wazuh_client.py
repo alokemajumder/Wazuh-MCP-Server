@@ -203,6 +203,21 @@ V4_PACKAGE_NAME_FILTER = re.compile(r"[\w,\-.+\s:]+")
 # Characters the 4.x `search` parameter refuses (_search_param).
 V4_SEARCH_FORBIDDEN = re.compile(r"[;|&^*>]+")
 V4_PACKAGES_PAGE = 500
+# from + size may not pass an inventory index's max_result_window (5.x)
+V5_INVENTORY_WINDOW = 10_000
+# Tool filter -> WCS field of the 5.x inventory documents. 5.0 records no effective user.
+V5_PROCESS_FIELDS = {
+    "name": "process.name",
+    "pid": "process.pid",
+    "ppid": "process.parent.pid",
+    "state": "process.state",
+}
+V5_PORT_FIELDS = {
+    "protocol": "network.transport",
+    "local.port": "source.port",
+    "state": "interface.state",
+    "process": "process.name",
+}
 V4_PACKAGES_MAX = 10_000
 
 
@@ -486,7 +501,7 @@ class WazuhClient:
         )
 
     async def get_agents(self, agent_id=None, status=None, limit=100, **params) -> Dict[str, Any]:
-        """Get agents from Wazuh."""
+        """Get agents from Wazuh. Extra keyword arguments are GET /agents parameters."""
         clean_params: Dict[str, Any] = {}
         if agent_id:
             clean_params["agents_list"] = agent_id
@@ -498,6 +513,24 @@ class WazuhClient:
             if v is not None:
                 clean_params[k] = v
         return await self._request("GET", "/agents", params=clean_params)
+
+    async def list_agents(
+        self,
+        agent_id: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+        filters: Optional[Dict[str, Any]] = None,
+        select: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """One page of agents. filters are GET /agents parameters: os.platform, group, name."""
+        params = {k: v for k, v in (filters or {}).items() if v is not None}
+        if offset:
+            params["offset"] = offset
+        if select:
+            params["select"] = await self._agent_select(",".join(select))
+        result = await self.get_agents(agent_id=agent_id, status=status, limit=limit, **params)
+        return self._with_page(result, offset)
 
     async def get_vulnerabilities(self, **params) -> Dict[str, Any]:
         """
@@ -1211,17 +1244,119 @@ class WazuhClient:
             }
         }
 
-    async def get_agent_processes(self, agent_id: str, limit: int) -> Dict[str, Any]:
-        """Get agent processes."""
-        if await self.is_v5():
-            return await self._require_indexer_v5("process inventory").get_inventory("processes", agent_id, limit)
-        return await self._request("GET", f"/syscollector/{agent_id}/processes", params={"limit": limit})
+    @staticmethod
+    def _with_page(result: Dict[str, Any], offset: int) -> Dict[str, Any]:
+        """Add where this page sits in the whole result, from the list response's total."""
+        data = result.get("data") or {}
+        returned = len(data.get("affected_items") or [])
+        total = data.get("total_affected_items", returned)
+        more = offset + returned < total
+        page = {
+            "total_matches": total,
+            "returned": returned,
+            "offset": offset,
+            "has_more": more,
+            "next_offset": offset + returned if more else None,
+        }
+        return {**result, "page": page}
 
-    async def get_agent_ports(self, agent_id: str, limit: int) -> Dict[str, Any]:
-        """Get agent ports."""
+    @staticmethod
+    def _select_fields(result: Dict[str, Any], select: Optional[List[str]]) -> Dict[str, Any]:
+        """Keep only the selected (dotted) fields of each item, as the 4.x Manager's `select` does."""
+        if not select:
+            return result
+        items = []
+        for item in (result.get("data") or {}).get("affected_items") or []:
+            kept: Dict[str, Any] = {}
+            for path in select:
+                value: Any = item
+                for part in path.split("."):
+                    value = value.get(part) if isinstance(value, dict) else None
+                if value is None:
+                    continue
+                node = kept
+                parts = path.split(".")
+                for part in parts[:-1]:
+                    node = node.setdefault(part, {})
+                node[parts[-1]] = value
+            items.append(kept)
+        return {**result, "data": {**result["data"], "affected_items": items}}
+
+    async def _agent_inventory(
+        self,
+        kind: str,
+        path: str,
+        agent_id: str,
+        limit: int,
+        offset: int,
+        filters: Optional[Dict[str, Any]],
+        name_contains: Optional[str],
+        select: Optional[List[str]],
+        v5_fields: Dict[str, str],
+    ) -> Dict[str, Any]:
+        """One page of an agent's process or port inventory, filtered before paging.
+
+        filters use the 4.x Manager parameter names. On 4.x they, the page and `select` go to
+        the Manager; on 5.x they become Indexer filters and `select` is applied to the records.
+        """
+        filters = {k: v for k, v in (filters or {}).items() if v is not None}
         if await self.is_v5():
-            return await self._require_indexer_v5("port inventory").get_inventory("ports", agent_id, limit)
-        return await self._request("GET", f"/syscollector/{agent_id}/ports", params={"limit": limit})
+            unsupported = sorted(set(filters) - set(v5_fields))
+            if unsupported:
+                raise ValueError(
+                    f"Wazuh 5.x does not record {', '.join(unsupported)} in the {kind[:-1]} inventory; "
+                    "remove that filter."
+                )
+            if offset + limit > V5_INVENTORY_WINDOW:
+                raise ValueError(f"offset + limit may not exceed {V5_INVENTORY_WINDOW:,} on Wazuh 5.x; add a filter.")
+            indexer = self._require_indexer_v5(f"{kind[:-1]} inventory")
+            result = await indexer.get_inventory(
+                kind,
+                agent_id,
+                limit,
+                filters={v5_fields[k]: v for k, v in filters.items()},
+                offset=offset,
+                contains={"process.name": name_contains} if name_contains else None,
+            )
+            return self._with_page(self._select_fields(result, select), offset)
+        params: Dict[str, Any] = {"limit": limit, **{k: str(v) for k, v in filters.items()}}
+        if offset:
+            params["offset"] = offset
+        if name_contains:
+            params["q"] = f"name~{name_contains}"  # LIKE %value%, which SQLite matches without case
+        if select:
+            params["select"] = ",".join(select)
+        result = await self._request("GET", path, params=params)
+        return self._with_page(result, offset)
+
+    async def get_agent_processes(
+        self,
+        agent_id: str,
+        limit: int,
+        offset: int = 0,
+        filters: Optional[Dict[str, Any]] = None,
+        name_contains: Optional[str] = None,
+        select: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """One page of an agent's process inventory. filters: name, pid, ppid, state, euser."""
+        path = f"/syscollector/{agent_id}/processes"
+        return await self._agent_inventory(
+            "processes", path, agent_id, limit, offset, filters, name_contains, select, V5_PROCESS_FIELDS
+        )
+
+    async def get_agent_ports(
+        self,
+        agent_id: str,
+        limit: int,
+        offset: int = 0,
+        filters: Optional[Dict[str, Any]] = None,
+        select: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """One page of an agent's open ports. filters: protocol, local.port, state, process."""
+        path = f"/syscollector/{agent_id}/ports"
+        return await self._agent_inventory(
+            "ports", path, agent_id, limit, offset, filters, None, select, V5_PORT_FIELDS
+        )
 
     async def get_agent_packages(
         self, agent_id: str, package_name: str, architecture: Optional[str] = None
