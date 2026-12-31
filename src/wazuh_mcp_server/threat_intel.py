@@ -132,7 +132,7 @@ IP2LOCATIONIO_FLAGS = {  # the proxy object's is_<name> fields, and how each rea
     "public_proxy": "public proxy",
     "web_proxy": "web proxy",
     "web_crawler": "web crawler",
-    "ai_crawler": "crawler",
+    "ai_crawler": "AI crawler",
     "residential_proxy": "residential proxy",
     "consumer_privacy_network": "consumer privacy network",
     "enterprise_private_network": "enterprise private network",
@@ -371,9 +371,6 @@ class ThreatIntel:
         except httpx.HTTPError as e:
             return {"status": "error", "detail": f"request failed: {type(e).__name__}"}
         result = _status_result(provider, response) or _safe_parse(parse, response)
-        if provider == "ip2locationio" and response.status_code == 403:
-            # 403 here means the calling address is blocked, not that the key (which may be absent) was rejected
-            result = {"status": "error", "detail": "ip2locationio refused the request (HTTP 403)"}
         result["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if result["status"] in ("found", "not_found") and self.cache_hours:
             if len(self._cache) >= CACHE_MAX_ENTRIES:
@@ -407,6 +404,9 @@ def _status_result(provider: str, response: httpx.Response) -> Optional[Dict[str
         return {"status": "not_found", "detail": f"{provider} has no record of this indicator"}
     if status == 429:
         return {"status": "rate_limited", "detail": f"{provider} quota exhausted; try later"}
+    if status == 403 and provider == "ip2locationio":
+        # 403 here means the calling address is blocked, not that the key (which may be absent) was rejected
+        return {"status": "error", "detail": "ip2locationio refused the request (HTTP 403)"}
     if status in (401, 403) and provider in KEY_VARS:
         return {"status": "error", "detail": f"{provider} rejected the API key (HTTP {status})"}
     if status >= 400:
@@ -984,7 +984,10 @@ def _ip2locationio(indicator_type: str, value: str):
         if isinstance(seen, int) and not isinstance(seen, bool) and seen >= 0:
             result["proxy_last_seen_days"] = seen
         result = {name: field for name, field in result.items() if field is not None}
-        if not result and not flags:
+        # Every answer has is_proxy, even one with no data (null location and ASN), so only the
+        # location and the network say whether the address is known
+        known = ("country_code", "country_name", "region_name", "city_name", "latitude", "longitude", "asn", "as_name")
+        if not any(name in result for name in known):
             return {"status": "not_found", "detail": "ip2locationio has no data on this address"}
         found = [label for name, label in IP2LOCATIONIO_FLAGS.items() if flags.get(name)]
         if not found and result.get("is_proxy") is True:

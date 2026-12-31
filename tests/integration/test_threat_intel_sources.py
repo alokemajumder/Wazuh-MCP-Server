@@ -458,14 +458,24 @@ IP2LOCATIONIO_SECURITY = {
         "is_residential_proxy": False,
     },
 }
+# The real keyless answer for 4000::1, captured on 31 December 2026
 IP2LOCATIONIO_EMPTY = {
-    "ip": "45.155.205.9",
-    "country_code": "-",
-    "country_name": "-",
-    "region_name": "-",
-    "city_name": "-",
-    "asn": "-",
-    "as": "-",
+    "ip": "4000::1",
+    "country_code": None,
+    "country_name": None,
+    "region_name": None,
+    "city_name": None,
+    "latitude": None,
+    "longitude": None,
+    "zip_code": None,
+    "time_zone": None,
+    "asn": None,
+    "as": None,
+    "is_proxy": False,
+    "message": (
+        "Limit to 1,000 queries per day. "
+        "Sign up for a Free plan at https://www.ip2location.io to get 50K queries per month."
+    ),
 }
 
 
@@ -562,6 +572,51 @@ class TestIP2LocationIO:
     async def test_other_answers(self, monkeypatch, answer, status):
         result, _, _ = await _ask(monkeypatch, "ip2locationio", answer, "ip", "8.8.8.8", IPL_HOST)
         assert result["status"] == status and "verdict" not in result
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {},
+            {"is_proxy": True},
+            {"proxy": {"proxy_type": "VPN", "is_vpn": True}, "fraud_score": 0},
+            {"country_code": "-", "country_name": "", "region_name": "-", "city_name": "", "asn": "-", "as": "-"},
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_no_location_and_no_network_is_not_found(self, monkeypatch, extra):
+        result, recorder, data = await _ask(
+            monkeypatch, "ip2locationio", (200, {**IP2LOCATIONIO_EMPTY, **extra}), "ip", "4000::1", IPL_HOST
+        )
+        assert recorder.requests[0].url.params["ip"] == "4000::1"
+        assert result["status"] == "not_found" and result["detail"] == "ip2locationio has no data on this address"
+        assert "is_proxy" not in result and "verdict" not in result and data["verdict"] == "inconclusive"
+
+    @pytest.mark.parametrize(
+        "partial,expected",
+        [
+            ({"country_code": "US"}, {"country_code": "US"}),
+            ({"asn": "15169"}, {"asn": 15169}),
+            ({"latitude": 0, "longitude": 0}, {"latitude": 0, "longitude": 0}),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_location_or_network_alone_is_found(self, monkeypatch, partial, expected):
+        result, _, _ = await _ask(
+            monkeypatch, "ip2locationio", (200, {**IP2LOCATIONIO_EMPTY, **partial}), "ip", "4000::1", IPL_HOST
+        )
+        assert result["status"] == "found"
+        assert {name: result[name] for name in expected} == expected
+
+    @pytest.mark.asyncio
+    async def test_crawler_labels_are_distinct(self, monkeypatch):
+        body = {**IP2LOCATIONIO, "proxy": {"is_web_crawler": True, "is_ai_crawler": True}}
+        result, _, _ = await _ask(monkeypatch, "ip2locationio", (200, body), "ip", "8.8.8.8", IPL_HOST)
+        assert result["detail"] == "web crawler, AI crawler; context only, no verdict"
+
+    @pytest.mark.asyncio
+    async def test_403_from_another_provider_is_still_a_rejected_key(self, monkeypatch):
+        result, _, _ = await _ask(monkeypatch, "internetdata", (403, {}), "ip", "8.8.8.8", ID_HOST)
+        assert result["status"] == "error" and result["detail"] == "internetdata rejected the API key (HTTP 403)"
 
     @pytest.mark.asyncio
     async def test_a_blocked_caller_is_not_reported_as_a_rejected_key(self, monkeypatch):
