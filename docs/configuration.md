@@ -489,7 +489,7 @@ Before you turn it on:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `WAZUH_THREAT_INTEL` | `false` | Lists `lookup_threat_intel` and allows lookups |
-| `WAZUH_THREAT_INTEL_PROVIDERS` | `virustotal` | Comma-separated: `virustotal`, `abuseipdb`, `greynoise`, `otx`, `netapi`, `threatfox`, `urlhaus`, `crowdsec`, `internetdata`, `misp`. The tool asks all of them unless the caller names a subset |
+| `WAZUH_THREAT_INTEL_PROVIDERS` | `virustotal` | Comma-separated: `virustotal`, `abuseipdb`, `greynoise`, `otx`, `netapi`, `threatfox`, `urlhaus`, `crowdsec`, `internetdata`, `ip2locationio`, `misp`. The tool asks all of them unless the caller names a subset |
 | `VIRUSTOTAL_API_KEY` | *(none)* | Required when `virustotal` is listed |
 | `ABUSEIPDB_API_KEY` | *(none)* | Required when `abuseipdb` is listed |
 | `GREYNOISE_API_KEY` | *(none)* | Optional; without it the Community API allows only a few lookups a day |
@@ -497,6 +497,7 @@ Before you turn it on:
 | `ABUSECH_AUTH_KEY` | *(none)* | Required when `threatfox` or `urlhaus` is listed. abuse.ch issues one Auth-Key for all its platforms |
 | `CROWDSEC_CTI_API_KEY` | *(none)* | Required when `crowdsec` is listed |
 | `INTERNETDATA_API_KEY` | *(none)* | Optional; a key gives the lookups a monthly quota of their own, and a paid plan's adds the city, company, abuse contact, and VPN, proxy and hosting flags |
+| `IP2LOCATION_IO_API_KEY` | *(none)* | Optional when `ip2locationio` is listed; without a key, keyless lookups are limited to 1,000 a day, and a free key allows 50,000 a month. Sent as a Bearer token, never in the URL. The free plan returns `is_proxy`; the detailed proxy fields come on the Security plan |
 | `MISP_URL` | *(none)* | Required when `misp` is listed: the base URL of your MISP, `https://` only, e.g. `https://misp.example.org` |
 | `MISP_API_KEY` | *(none)* | Required when `misp` is listed: an auth key of a MISP user. A read-only role is enough |
 | `MISP_VERIFY_SSL` | `true` | *Strict.* `false` skips certificate verification for MISP only, for an instance with a self-signed certificate |
@@ -506,7 +507,7 @@ Before you turn it on:
 Before you turn it on:
 
 - **VirusTotal's terms.** The free public API may not be used in commercial products or business workflows; use a premium key for that. VirusTotal shares what is looked up with its community, so do not look up indicators that identify you, your customers or a live investigation you need to keep quiet.
-- **Free-tier limits.** VirusTotal public: 4 lookups a minute, 500 a day. AbuseIPDB free: 1,000 checks a day. GreyNoise Community: 50 a week with a key (business e-mail accounts only). NetAPI: 30 checks a minute and 1,000 a day per IP address, no key. abuse.ch (ThreatFox, URLhaus): free with an account, under its fair-use terms; commercial use needs its paid plan. CrowdSec CTI: the free community key allows a small number of lookups a month. The cache spares these.
+- **Free-tier limits.** VirusTotal public: 4 lookups a minute, 500 a day. AbuseIPDB free: 1,000 checks a day. GreyNoise Community: 50 a week with a key (business e-mail accounts only). NetAPI: 30 checks a minute and 1,000 a day per IP address, no key. abuse.ch (ThreatFox, URLhaus): free with an account, under its fair-use terms; commercial use needs its paid plan. CrowdSec CTI: the free community key allows a small number of lookups a month. IP2Location.io: 1,000 lookups a day without a key, 50,000 a month with a free key. The cache spares these.
 - **What is never sent.** Non-global IP addresses (private, loopback, link-local, carrier-grade NAT, documentation and other reserved ranges), single-label names and names under the internal suffixes above, and URLs whose host is one of those or that carry a user name or password. The fragment of a URL is dropped. The tool says why it sent nothing. The same rules apply to `misp`, although the instance is yours.
 - **Audit.** Every outbound lookup is written to the audit log with the provider, type and indicator. API keys are sent only in request headers and are never logged.
 

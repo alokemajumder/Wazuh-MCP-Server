@@ -15,8 +15,8 @@ This is the one place where an indicator from your Wazuh data is sent to a third
 
 Providers: VirusTotal API v3 (default), AbuseIPDB API v2, GreyNoise Community API v3,
 AlienVault OTX DirectConnect API v1, the NetAPI compromised check, abuse.ch ThreatFox and URLhaus,
-the CrowdSec CTI API, InternetData, and a MISP instance of your own (MISP_URL). Each is called over
-HTTPS with its own key (NetAPI has none); results are cached (WAZUH_THREAT_INTEL_CACHE_HOURS) to spare
+the CrowdSec CTI API, InternetData, the IP2Location.io API, and a MISP instance of your own
+(MISP_URL). Each is called over HTTPS with its own key (NetAPI has none); results are cached (WAZUH_THREAT_INTEL_CACHE_HOURS) to spare
 free-tier quotas. The never-sent rules above apply to MISP as well, although it is yours.
 """
 
@@ -49,6 +49,7 @@ PROVIDERS = (
     "urlhaus",
     "crowdsec",
     "internetdata",
+    "ip2locationio",
     "misp",
 )
 KEY_VARS = {
@@ -60,6 +61,7 @@ KEY_VARS = {
     "urlhaus": "ABUSECH_AUTH_KEY",
     "crowdsec": "CROWDSEC_CTI_API_KEY",
     "internetdata": "INTERNETDATA_API_KEY",
+    "ip2locationio": "IP2LOCATION_IO_API_KEY",
     "misp": "MISP_API_KEY",
 }
 KEY_HEADERS = {
@@ -71,11 +73,13 @@ KEY_HEADERS = {
     "urlhaus": "Auth-Key",
     "crowdsec": "x-api-key",
     "internetdata": "X-Api-Key",
+    "ip2locationio": "Authorization",  # sent as a Bearer token, which keeps the key out of the URL
     "misp": "Authorization",
 }
 # GreyNoise and OTX answer without a key (GreyNoise Community a few lookups a day); a key raises the
 # limits. InternetData answers the country, network and Tor without one. The NetAPI check takes no key at all.
-KEY_OPTIONAL = frozenset({"greynoise", "otx", "netapi", "internetdata"})
+# IP2Location.io answers without a key too, up to 1,000 lookups a day; a free key raises that to 50,000 a month.
+KEY_OPTIONAL = frozenset({"greynoise", "otx", "netapi", "internetdata", "ip2locationio"})
 BASE_URLS = {
     "virustotal": "https://www.virustotal.com/api/v3",
     "abuseipdb": "https://api.abuseipdb.com/api/v2",
@@ -86,6 +90,7 @@ BASE_URLS = {
     "urlhaus": "https://urlhaus-api.abuse.ch/v1",
     "crowdsec": "https://cti.api.crowdsec.net/v2",
     "internetdata": "https://api.internetdata.io",
+    "ip2locationio": "https://api.ip2location.io/",
 }
 DEFAULT_INTERNAL_SUFFIXES = (
     "local",
@@ -120,6 +125,22 @@ THREATFOX_SUSPICIOUS_CONFIDENCE = 50
 THREATFOX_MAX_AGE_DAYS = 180  # addresses and domains change hands; an older sighting is no longer "malicious"
 URLHAUS_MAX_AGE_DAYS = 90
 MISP_MAX_ATTRIBUTES = 50
+IP2LOCATIONIO_FLAGS = {  # the proxy object's is_<name> fields, and how each reads in the detail line
+    "vpn": "VPN",
+    "tor": "Tor",
+    "data_center": "data center",
+    "public_proxy": "public proxy",
+    "web_proxy": "web proxy",
+    "web_crawler": "web crawler",
+    "ai_crawler": "crawler",
+    "residential_proxy": "residential proxy",
+    "consumer_privacy_network": "consumer privacy network",
+    "enterprise_private_network": "enterprise private network",
+    "spammer": "spammer",
+    "scanner": "scanner",
+    "botnet": "botnet",
+    "bogon": "bogon",
+}
 INTERNETDATA_FLAGS = {  # the answer's is_<name> fields, and how each reads in the detail line
     "tor": "Tor",
     "relay": "privacy relay",
@@ -324,6 +345,7 @@ class ThreatIntel:
             "urlhaus": _urlhaus,
             "crowdsec": _crowdsec,
             "internetdata": _internetdata,
+            "ip2locationio": _ip2locationio,
             "misp": lambda kind, indicator: _misp(self.misp_url, kind, indicator),
         }[provider]
         request = handler(indicator_type, value)
@@ -349,6 +371,9 @@ class ThreatIntel:
         except httpx.HTTPError as e:
             return {"status": "error", "detail": f"request failed: {type(e).__name__}"}
         result = _status_result(provider, response) or _safe_parse(parse, response)
+        if provider == "ip2locationio" and response.status_code == 403:
+            # 403 here means the calling address is blocked, not that the key (which may be absent) was rejected
+            result = {"status": "error", "detail": "ip2locationio refused the request (HTTP 403)"}
         result["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if result["status"] in ("found", "not_found") and self.cache_hours:
             if len(self._cache) >= CACHE_MAX_ENTRIES:
@@ -371,7 +396,7 @@ def _auth_headers(provider: str, key: Optional[str]) -> Dict[str, str]:
     headers = {"Accept": "application/json", "User-Agent": "wazuh-mcp-server"}
     if not key:
         return headers
-    headers[KEY_HEADERS[provider]] = key
+    headers[KEY_HEADERS[provider]] = f"Bearer {key}" if provider == "ip2locationio" else key
     return headers
 
 
@@ -892,6 +917,91 @@ def _internetdata(indicator_type: str, value: str):
         }
 
     return f"{BASE_URLS['internetdata']}/{quote(value, safe='')}", None, parse
+
+
+# ---------------------------------------------------------------------- IP2Location.io
+
+
+def _ip2locationio_number(value: Any) -> Optional[float]:
+    """A coordinate: a number, or None for anything else (a bool is not a coordinate)."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _ip2locationio_asn(value: Any) -> Optional[int]:
+    """The ASN, which the API sends as a string ("15169"); None when absent or not a number."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number > 0 else None
+    return None
+
+
+def _ip2locationio_text(value: Any, limit: int = TEXT_MAX) -> Optional[str]:
+    """Third-party text, with the API's "-" placeholder for "not available" read as absent."""
+    text = _text(value, limit)
+    return None if text is None or text.strip() in ("", "-") else text
+
+
+def _ip2locationio(indicator_type: str, value: str):
+    if indicator_type != "ip":
+        return None
+
+    def parse(body: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(body, dict):
+            raise TypeError("answer is not an object")
+        error = body.get("error")
+        if isinstance(error, dict):
+            # Errors normally come with a 4xx or 5xx status; an error object inside a 200 is still an error
+            if error.get("error_code") == 10007:
+                return {"status": "rate_limited", "detail": "ip2locationio quota exhausted; try later"}
+            return {"status": "error", "detail": "ip2locationio answered with an error"}
+        proxy = body["proxy"] if isinstance(body.get("proxy"), dict) else {}
+        # Only what the answer holds: the proxy object comes with some plans only, and a flag that is
+        # missing was not checked, which must not read as "not a VPN"
+        flags = {name: proxy[f"is_{name}"] for name in IP2LOCATIONIO_FLAGS if isinstance(proxy.get(f"is_{name}"), bool)}
+        result: Dict[str, Any] = {
+            "country_code": _ip2locationio_text(body.get("country_code"), 2),
+            "country_name": _ip2locationio_text(body.get("country_name")),
+            "region_name": _ip2locationio_text(body.get("region_name")),
+            "city_name": _ip2locationio_text(body.get("city_name")),
+            "latitude": _ip2locationio_number(body.get("latitude")),
+            "longitude": _ip2locationio_number(body.get("longitude")),
+            "asn": _ip2locationio_asn(body.get("asn")),
+            "as_name": _ip2locationio_text(body.get("as")),
+            "is_proxy": body["is_proxy"] if isinstance(body.get("is_proxy"), bool) else None,
+            "proxy_type": _ip2locationio_text(proxy.get("proxy_type"), 10),
+            "threat": _ip2locationio_text(proxy.get("threat"), 20),
+            "proxy_provider": _ip2locationio_text(proxy.get("provider")),
+            "usage_type": _ip2locationio_text(body.get("usage_type"), 10),
+        }
+        fraud = body.get("fraud_score")
+        if isinstance(fraud, int) and not isinstance(fraud, bool) and 0 <= fraud <= 99:
+            result["fraud_score"] = fraud
+        seen = proxy.get("last_seen")
+        if isinstance(seen, int) and not isinstance(seen, bool) and seen >= 0:
+            result["proxy_last_seen_days"] = seen
+        result = {name: field for name, field in result.items() if field is not None}
+        if not result and not flags:
+            return {"status": "not_found", "detail": "ip2locationio has no data on this address"}
+        found = [label for name, label in IP2LOCATIONIO_FLAGS.items() if flags.get(name)]
+        if not found and result.get("is_proxy") is True:
+            found = ["proxy"]
+        # Where an address is and what kind of network it is on says nothing about what it did,
+        # so this is never a verdict
+        detail = "context only, no verdict"
+        answer: Dict[str, Any] = {
+            "status": "found",
+            "detail": f"{', '.join(found)}; {detail}" if found else detail,
+            **result,
+        }
+        if flags:
+            answer["flags"] = flags
+        return answer
+
+    return BASE_URLS["ip2locationio"], {"ip": value, "format": "json"}, parse
 
 
 # ---------------------------------------------------------------------- MISP (your own instance)

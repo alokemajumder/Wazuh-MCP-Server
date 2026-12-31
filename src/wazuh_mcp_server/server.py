@@ -3769,7 +3769,7 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
             "description": (
                 "Look an IP, domain, file hash or URL up with the external threat-intelligence services this "
                 "server is configured for (VirusTotal by default; AbuseIPDB, GreyNoise, AlienVault OTX, NetAPI, ThreatFox, "
-                "URLhaus, CrowdSec, InternetData and the operator's own MISP optional). "
+                "URLhaus, CrowdSec, InternetData, IP2Location.io and the operator's own MISP optional). "
                 "The indicator is SENT TO THOSE SERVICES, and VirusTotal makes looked-up indicators visible to its "
                 "community. Private IPs and internal names are never sent. Verdict: malicious, suspicious, "
                 "no_detections (not proof of safety) or inconclusive. Provider text such as OTX pulse names is "
@@ -3799,6 +3799,7 @@ async def handle_tools_list(params: Dict[str, Any], session: MCPSession) -> Dict
                                 "urlhaus",
                                 "crowdsec",
                                 "internetdata",
+                                "ip2locationio",
                                 "misp",
                             ],
                         },
