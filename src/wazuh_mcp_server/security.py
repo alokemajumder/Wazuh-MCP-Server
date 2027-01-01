@@ -775,6 +775,10 @@ def validate_batch_items(items: List[Any], max_batch_size: int = 100) -> List[Di
 # Order matters: URL credentials and `bearer <token>` are redacted before the
 # label-based rules so the token after an `Authorization:` label is caught by the
 # bearer rule instead of being left behind when the label rule stops at whitespace.
+# A value that is itself a credential label ('token= "token": "abc"') is a key, not a value:
+# redacting it would blank the name and leave the secret after it in the log.
+_NOT_A_LABEL = r"""(?!(?:password|token|api[_-]?key|secret|authorization)["']?\s*[:=])"""
+
 SENSITIVE_PATTERNS = [
     # user:pass@ embedded in a URL (e.g. https://admin:s3cret@indexer:9200)
     (r"([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)[^\s:/@]{1,256}:[^\s@/]{1,256}@", r"\1[REDACTED]@"),
@@ -783,11 +787,11 @@ SENSITIVE_PATTERNS = [
     # single most likely credential to appear in a header/exception dump. Redact before the
     # label rule below (which would otherwise stop at whitespace and leave the base64).
     (r"(basic\s+)[a-zA-Z0-9+/=]+", r"\1[REDACTED]"),
-    (r'(password["\']?\s*[:=]\s*["\']?)[^"\'\s,}]+', r"\1[REDACTED]"),
-    (r'(token["\']?\s*[:=]\s*["\']?)[^"\'\s,}]+', r"\1[REDACTED]"),
-    (r'(api[_-]?key["\']?\s*[:=]\s*["\']?)[^"\'\s,}]+', r"\1[REDACTED]"),
-    (r'(secret["\']?\s*[:=]\s*["\']?)[^"\'\s,}]+', r"\1[REDACTED]"),
-    (r'(authorization["\']?\s*[:=]\s*["\']?)[^"\'\s,}]+', r"\1[REDACTED]"),
+    (r'(password["\']?\s*[:=]\s*["\']?)' + _NOT_A_LABEL + r'[^"\'\s,}]+', r"\1[REDACTED]"),
+    (r'(token["\']?\s*[:=]\s*["\']?)' + _NOT_A_LABEL + r'[^"\'\s,}]+', r"\1[REDACTED]"),
+    (r'(api[_-]?key["\']?\s*[:=]\s*["\']?)' + _NOT_A_LABEL + r'[^"\'\s,}]+', r"\1[REDACTED]"),
+    (r'(secret["\']?\s*[:=]\s*["\']?)' + _NOT_A_LABEL + r'[^"\'\s,}]+', r"\1[REDACTED]"),
+    (r'(authorization["\']?\s*[:=]\s*["\']?)' + _NOT_A_LABEL + r'[^"\'\s,}]+', r"\1[REDACTED]"),
     (r"wst_[a-zA-Z0-9_-]+", "wst_[REDACTED]"),
     (r"wazuh_[a-zA-Z0-9_-]{40,}", "wazuh_[REDACTED]"),
     # A bare JWT (no Bearer prefix), e.g. a token echoed in an exception or a tool argument

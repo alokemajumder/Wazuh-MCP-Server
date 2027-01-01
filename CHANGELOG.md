@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`lookup_threat_intel` could send a private IPv6 address written with a zone identifier** whose zone held a percent sign and a dot, such as `fd00::1%0e.b1` or `::ffff:10.0.0.5%0e.b1`, to the configured providers. The check read the percent-decoded text, which is not an address, while the value sent was the address. The address is now checked as parsed, an address with a zone is always refused, and a host with a colon that is not a valid address is refused. Found by the new fuzz harness.
+- **Log redaction could leave a credential in place** when a dangling label came just before it, as in `token= "token": "abc"`: the key name was redacted and the value kept. A credential label is no longer taken for a value. Found by the new fuzz harness.
+
+### Added
+
+- **Fuzzing.** Four Atheris harnesses in `tests/fuzz` (what `lookup_threat_intel` may send, triage conditions, Sigma rule parsing and conversion, log redaction) run under ClusterFuzzLite on pull requests that touch `src/` and weekly. They also run on fixed inputs in the ordinary test suite.
+- **Build provenance.** Release wheels, sdists and container images carry signed build provenance, and images an SBOM. Verify with `gh attestation verify <file> -R alokemajumder/Wazuh-MCP-Server` or `gh attestation verify oci://ghcr.io/alokemajumder/wazuh-mcp-server:<tag> -R alokemajumder/Wazuh-MCP-Server`.
+- CodeQL analysis of the Python code and the workflow files, and the OpenSSF Scorecard, both weekly and on pushes to `main`.
+
+### Changed
+
+- Every GitHub Action is pinned to a commit, every workflow starts from a read-only token, and the dependency audit, Bandit and the secret scan run on pull requests as well as on `main`.
+
 ## [5.4.0] - 2027-01-01
 
 A detection and investigation release, and a second transport. 77 tools (from 61): file integrity events, rule and decoder lookup, alert trends, geography and beaconing, 12 named hunts, accounts under login attack, Sigma rule drafting, alert and STIX 2.1 export, and fleet-wide software, process and service search. Triage verdicts can be recorded on the Indexer so the next session reads what the last one concluded, and an opt-in lookup says whether your own addresses are in a known breach. The server can now run over stdio for clients that start it as a process, and can mask internal identifiers before they reach the model. Active-response alerts are no longer counted as attacks. A 5.3.0 configuration starts unchanged; see [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md#upgrading-to-540).

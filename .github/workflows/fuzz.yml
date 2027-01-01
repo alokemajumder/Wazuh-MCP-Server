@@ -1,0 +1,42 @@
+name: Fuzzing
+
+# ClusterFuzzLite runs the harnesses in tests/fuzz with Atheris (coverage-guided). On a pull
+# request it fuzzes briefly, which is enough to catch a property the change breaks; the
+# weekly run fuzzes for longer. A crash fails the job and the input is attached to the run.
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'tests/fuzz/**'
+      - '.clusterfuzzlite/**'
+      - '.github/workflows/fuzz.yml'
+  schedule:
+    - cron: '0 4 * * 6'  # Weekly, Saturday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-latest
+    steps:
+    - name: Build fuzzers
+      uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+      with:
+        language: python
+        sanitizer: address
+
+    - name: Run fuzzers
+      uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        fuzz-seconds: ${{ github.event_name == 'pull_request' && 240 || 1800 }}
+        mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+        sanitizer: address
