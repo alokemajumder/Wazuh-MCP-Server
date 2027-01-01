@@ -30,6 +30,7 @@ The catalogue grows from 61 to 77 tools (about 64 KB). If a small model struggle
 - `netapi` as a value in `WAZUH_THREAT_INTEL_PROVIDERS`. It needs no API key and is not used unless listed.
 - `threatfox`, `urlhaus`, `crowdsec` and `misp` as values in `WAZUH_THREAT_INTEL_PROVIDERS`, with `ABUSECH_AUTH_KEY`, `CROWDSEC_CTI_API_KEY`, and `MISP_URL`, `MISP_API_KEY`, `MISP_VERIFY_SSL`. None is used unless listed.
 - `internetdata` as a value in `WAZUH_THREAT_INTEL_PROVIDERS`, with an optional `INTERNETDATA_API_KEY`. Not used unless listed.
+- `ip2locationio` as a value in `WAZUH_THREAT_INTEL_PROVIDERS`, with an optional `IP2LOCATION_IO_API_KEY`. Not used unless listed.
 - `WAZUH_SIGMA_STAGING_DIR`: an existing directory the server may write Sigma rule drafts to. Unset, `save_sigma_rule` is not listed.
 - `WAZUH_EXPORT_DIR`: an existing directory the server may write alert exports to. Unset, `export_wazuh_alerts` is not listed.
 - `WAZUH_MASK_OUTPUT=internal` with `WAZUH_MASK_DOMAINS`, `WAZUH_MASK_NETWORKS` and `WAZUH_MASK_KEY`: masks internal addresses, hosts, users and your domains in tool results. Off unless set.

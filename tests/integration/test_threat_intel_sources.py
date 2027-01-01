@@ -1,11 +1,12 @@
 """
-lookup_threat_intel: abuse.ch ThreatFox and URLhaus, the CrowdSec CTI API, InternetData, and the operator's MISP.
+lookup_threat_intel: abuse.ch ThreatFox and URLhaus, the CrowdSec CTI API, InternetData, IP2Location.io, and the operator's MISP.
 
 The request each provider receives is pinned to its published API, and so is the reading of each
 answer. A listing on its own is not a verdict: age, confidence and what was actually matched decide.
 """
 
 import json
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -418,6 +419,259 @@ class TestInternetData:
             monkeypatch, "internetdata", (200, INTERNETDATA), "domain", "evil.example", ID_HOST
         )
         assert result["status"] == "not_supported" and recorder.requests == []
+
+
+# ---------------------------------------------------------------------- IP2Location.io
+
+IPL_HOST = "api.ip2location.io"
+
+IP2LOCATIONIO = {  # keyless, or a free key
+    "ip": "8.8.8.8",
+    "country_code": "US",
+    "country_name": "United States of America",
+    "region_name": "California",
+    "city_name": "Mountain View",
+    "latitude": 37.38605,
+    "longitude": -122.08385,
+    "zip_code": "94043",
+    "time_zone": "-08:00",
+    "asn": "15169",
+    "as": "Google LLC",
+    "is_proxy": False,
+}
+IP2LOCATIONIO_SECURITY = {
+    **IP2LOCATIONIO,
+    "ip": "45.155.205.9",
+    "is_proxy": True,
+    "usage_type": "DCH",
+    "fraud_score": 42,
+    "proxy": {
+        "last_seen": 3,
+        "proxy_type": "VPN",
+        "threat": "-",
+        "provider": "Example VPN",
+        "is_vpn": True,
+        "is_tor": False,
+        "is_data_center": True,
+        "is_public_proxy": False,
+        "is_web_proxy": False,
+        "is_residential_proxy": False,
+    },
+}
+# The real keyless answer for 4000::1, captured on 31 December 2026
+IP2LOCATIONIO_EMPTY = {
+    "ip": "4000::1",
+    "country_code": None,
+    "country_name": None,
+    "region_name": None,
+    "city_name": None,
+    "latitude": None,
+    "longitude": None,
+    "zip_code": None,
+    "time_zone": None,
+    "asn": None,
+    "as": None,
+    "is_proxy": False,
+    "message": (
+        "Limit to 1,000 queries per day. "
+        "Sign up for a Free plan at https://www.ip2location.io to get 50K queries per month."
+    ),
+}
+
+
+class TestIP2LocationIO:
+    @pytest.mark.asyncio
+    async def test_context_without_a_verdict(self, monkeypatch):
+        result, recorder, data = await _ask(
+            monkeypatch, "ip2locationio", (200, IP2LOCATIONIO), "ip", "8.8.8.8", IPL_HOST
+        )
+        request = recorder.requests[0]
+        assert request.method == "GET" and request.url.path == "/" and request.url.scheme == "https"
+        assert dict(request.url.params) == {"ip": "8.8.8.8", "format": "json"}
+        assert "authorization" not in request.headers  # no key configured
+        assert result["status"] == "found" and "verdict" not in result and data["verdict"] == "inconclusive"
+        assert result["detail"] == "context only, no verdict"
+        assert (result["country_code"], result["city_name"], result["asn"], result["as_name"]) == (
+            "US",
+            "Mountain View",
+            15169,
+            "Google LLC",
+        )
+        assert (result["latitude"], result["longitude"]) == (37.38605, -122.08385)
+        assert result["is_proxy"] is False and "flags" not in result and "proxy_type" not in result
+
+    @pytest.mark.asyncio
+    async def test_the_key_goes_in_a_header_not_the_url(self, monkeypatch):
+        result, recorder, _ = await _ask(
+            monkeypatch,
+            "ip2locationio",
+            (200, IP2LOCATIONIO),
+            "ip",
+            "8.8.8.8",
+            IPL_HOST,
+            IP2LOCATION_IO_API_KEY="ip2locationio-key",
+        )
+        request = recorder.requests[0]
+        assert request.headers["Authorization"] == "Bearer ip2locationio-key"
+        assert "key" not in request.url.params and "ip2locationio-key" not in str(request.url)
+        assert result["status"] == "found"
+
+    @pytest.mark.asyncio
+    async def test_ipv6_is_sent_encoded(self, monkeypatch):
+        recorder = Recorder({IPL_HOST: (200, {**IP2LOCATIONIO, "ip": "2001:4860:4860::8888"})}).install(monkeypatch)
+        env = {"WAZUH_THREAT_INTEL": "true", "WAZUH_THREAT_INTEL_PROVIDERS": "ip2locationio"}
+        data = (await ti.ThreatIntel.from_env(env).lookup("ip", "2001:4860:4860::8888"))["data"]
+        assert data["providers"]["ip2locationio"]["status"] == "found"
+        assert recorder.requests[0].url.params["ip"] == "2001:4860:4860::8888"
+        assert b"2001%3A4860%3A4860%3A%3A8888" in recorder.requests[0].url.query
+
+    @pytest.mark.asyncio
+    async def test_the_detailed_proxy_fields_when_the_plan_returns_them(self, monkeypatch):
+        result, _, _ = await _ask(
+            monkeypatch, "ip2locationio", (200, IP2LOCATIONIO_SECURITY), "ip", "45.155.205.9", IPL_HOST
+        )
+        assert result["detail"] == "VPN, data center; context only, no verdict"
+        assert result["flags"] == {
+            "vpn": True,
+            "tor": False,
+            "data_center": True,
+            "public_proxy": False,
+            "web_proxy": False,
+            "residential_proxy": False,
+        }
+        assert "scanner" not in result["flags"]  # not in the answer, so not reported as false
+        assert (result["proxy_type"], result["proxy_provider"], result["fraud_score"]) == ("VPN", "Example VPN", 42)
+        assert result["proxy_last_seen_days"] == 3 and result["usage_type"] == "DCH"
+        assert "threat" not in result  # "-" means not available
+        assert "verdict" not in result
+
+    @pytest.mark.asyncio
+    async def test_a_proxy_without_the_detailed_fields(self, monkeypatch):
+        result, _, _ = await _ask(
+            monkeypatch, "ip2locationio", (200, {**IP2LOCATIONIO, "is_proxy": True}), "ip", "8.8.8.8", IPL_HOST
+        )
+        assert result["detail"] == "proxy; context only, no verdict" and "flags" not in result
+
+    @pytest.mark.parametrize(
+        "answer,status",
+        [
+            ((200, IP2LOCATIONIO_EMPTY), "not_found"),
+            ((200, {}), "not_found"),
+            ((200, {"error": {"error_code": 10001, "error_message": "Invalid IP address."}}), "error"),
+            ((200, {"error": {"error_code": 10007, "error_message": "Daily quota exceeded"}}), "rate_limited"),
+            ((400, {"error": {"error_code": 10001, "error_message": "Invalid IP address."}}), "error"),
+            ((401, {"error": {"error_code": 10000, "error_message": "Invalid API key."}}), "error"),
+            ((402, {"error": {"error_code": 10006, "error_message": "Insufficient credits."}}), "error"),
+            ((429, {"error": {"error_code": 10007}}), "rate_limited"),
+            ((500, {"error": {"error_code": 10002}}), "error"),
+            ((200, {"country_code": 5, "latitude": "x", "asn": [], "is_proxy": "no", "proxy": []}), "not_found"),
+            ((200, []), "error"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_other_answers(self, monkeypatch, answer, status):
+        result, _, _ = await _ask(monkeypatch, "ip2locationio", answer, "ip", "8.8.8.8", IPL_HOST)
+        assert result["status"] == status and "verdict" not in result
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {},
+            {"is_proxy": True},
+            {"proxy": {"proxy_type": "VPN", "is_vpn": True}, "fraud_score": 0},
+            {"country_code": "-", "country_name": "", "region_name": "-", "city_name": "", "asn": "-", "as": "-"},
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_no_location_and_no_network_is_not_found(self, monkeypatch, extra):
+        result, recorder, data = await _ask(
+            monkeypatch, "ip2locationio", (200, {**IP2LOCATIONIO_EMPTY, **extra}), "ip", "4000::1", IPL_HOST
+        )
+        assert recorder.requests[0].url.params["ip"] == "4000::1"
+        assert result["status"] == "not_found" and result["detail"] == "ip2locationio has no data on this address"
+        assert "is_proxy" not in result and "verdict" not in result and data["verdict"] == "inconclusive"
+
+    @pytest.mark.parametrize(
+        "partial,expected",
+        [
+            ({"country_code": "US"}, {"country_code": "US"}),
+            ({"asn": "15169"}, {"asn": 15169}),
+            ({"latitude": 0, "longitude": 0}, {"latitude": 0, "longitude": 0}),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_location_or_network_alone_is_found(self, monkeypatch, partial, expected):
+        result, _, _ = await _ask(
+            monkeypatch, "ip2locationio", (200, {**IP2LOCATIONIO_EMPTY, **partial}), "ip", "4000::1", IPL_HOST
+        )
+        assert result["status"] == "found"
+        assert {name: result[name] for name in expected} == expected
+
+    @pytest.mark.asyncio
+    async def test_crawler_labels_are_distinct(self, monkeypatch):
+        body = {**IP2LOCATIONIO, "proxy": {"is_web_crawler": True, "is_ai_crawler": True}}
+        result, _, _ = await _ask(monkeypatch, "ip2locationio", (200, body), "ip", "8.8.8.8", IPL_HOST)
+        assert result["detail"] == "web crawler, AI crawler; context only, no verdict"
+
+    @pytest.mark.asyncio
+    async def test_403_from_another_provider_is_still_a_rejected_key(self, monkeypatch):
+        result, _, _ = await _ask(monkeypatch, "internetdata", (403, {}), "ip", "8.8.8.8", ID_HOST)
+        assert result["status"] == "error" and result["detail"] == "internetdata rejected the API key (HTTP 403)"
+
+    @pytest.mark.asyncio
+    async def test_a_blocked_caller_is_not_reported_as_a_rejected_key(self, monkeypatch):
+        result, _, _ = await _ask(
+            monkeypatch, "ip2locationio", (403, {"error": {"error_code": 10005}}), "ip", "8.8.8.8", IPL_HOST
+        )
+        assert result["status"] == "error" and "API key" not in result["detail"] and "403" in result["detail"]
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_is_an_error_and_not_cached(self, monkeypatch):
+        def timeout(request):
+            raise httpx.ReadTimeout("timed out", request=request)
+
+        recorder = Recorder({IPL_HOST: timeout}).install(monkeypatch)
+        intel = _intel("ip2locationio")
+        first = (await intel.lookup("ip", "8.8.8.8"))["data"]["providers"]["ip2locationio"]
+        second = (await intel.lookup("ip", "8.8.8.8"))["data"]["providers"]["ip2locationio"]
+        assert first["status"] == "error" and first["detail"] == "request failed: ReadTimeout"
+        assert "cached" not in second and len(recorder.requests) == 2
+
+    @pytest.mark.parametrize(
+        "kind,value", [("domain", "evil.example"), ("hash", SHA256), ("url", "https://evil.example/x")]
+    )
+    @pytest.mark.asyncio
+    async def test_addresses_only(self, monkeypatch, kind, value):
+        result, recorder, _ = await _ask(monkeypatch, "ip2locationio", (200, IP2LOCATIONIO), kind, value, IPL_HOST)
+        assert result["status"] == "not_supported" and recorder.requests == []
+
+    @pytest.mark.parametrize("value", ["10.1.2.3", "127.0.0.1", "192.168.1.1", "::1", "fd00::1"])
+    @pytest.mark.asyncio
+    async def test_private_addresses_are_never_sent(self, monkeypatch, value):
+        recorder = Recorder({IPL_HOST: (200, IP2LOCATIONIO)}).install(monkeypatch)
+        data = (await _intel("ip2locationio").lookup("ip", value))["data"]
+        assert data["sent_to"] == [] and "not_sent" in data and recorder.requests == []
+
+    def test_listing_it_needs_no_key_and_nothing_changes_by_default(self):
+        env = {"WAZUH_THREAT_INTEL": "true", "WAZUH_THREAT_INTEL_PROVIDERS": "ip2locationio"}
+        intel = ti.ThreatIntel.from_env(env)
+        assert intel.providers == ["ip2locationio"] and "ip2locationio" not in intel.keys
+        assert ti.ThreatIntel.from_env({}).providers == ["virustotal"]
+        assert ti.ThreatIntel.from_env({}).enabled is False
+
+    @pytest.mark.asyncio
+    async def test_the_key_is_not_logged(self, monkeypatch, caplog):
+        caplog.set_level(logging.DEBUG)
+        await _ask(
+            monkeypatch,
+            "ip2locationio",
+            (401, {"error": {"error_code": 10000}}),
+            "ip",
+            "8.8.8.8",
+            IPL_HOST,
+            IP2LOCATION_IO_API_KEY="ip2locationio-secret-key",
+        )
+        assert "ip2locationio-secret-key" not in caplog.text
 
 
 # ---------------------------------------------------------------------- MISP

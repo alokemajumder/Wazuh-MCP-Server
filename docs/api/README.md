@@ -67,7 +67,7 @@ Scope `read` means the tool needs the `wazuh:read` scope; `write` means it needs
 | `check_ioc_reputation` | read | Indexer | [security-analysis](security-analysis.md#check_ioc_reputation) |
 | `get_triage_history` | read | The server's triage index on the Indexer (opt-in) | [triage](triage.md#get_triage_history) |
 | `record_triage_verdict` | write | The server's triage index on the Indexer (opt-in) | [triage](triage.md#record_triage_verdict) |
-| `lookup_threat_intel` | read | VirusTotal, AbuseIPDB, GreyNoise, OTX, NetAPI, ThreatFox, URLhaus, CrowdSec, InternetData, your MISP (opt-in) | [security-analysis](security-analysis.md#lookup_threat_intel) |
+| `lookup_threat_intel` | read | VirusTotal, AbuseIPDB, GreyNoise, OTX, NetAPI, ThreatFox, URLhaus, CrowdSec, InternetData, IP2Location.io, your MISP (opt-in) | [security-analysis](security-analysis.md#lookup_threat_intel) |
 | `lookup_credential_exposure` | read | Have I Been Pwned (opt-in) | [security-analysis](security-analysis.md#lookup_credential_exposure) |
 | `perform_risk_assessment` | read | Manager + Indexer | [security-analysis](security-analysis.md#perform_risk_assessment) |
 | `get_top_security_threats` | read | Indexer | [security-analysis](security-analysis.md#get_top_security_threats) |
