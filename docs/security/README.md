@@ -421,6 +421,28 @@ Dockerfile files, weekly, and on demand:
 | TruffleHog (verified secrets, push and pull request events) | Yes |
 | Gitleaks (pinned version, checksum-verified download) | Yes |
 
+The same workflow runs on pull requests that touch those files, except the Docker scan.
+
+| Other workflow | What it does |
+|---|---|
+| `codeql.yml` | CodeQL (`security-extended`) on the Python code and on the workflow files: pull requests, pushes to `main`, weekly |
+| `fuzz.yml` | ClusterFuzzLite runs the Atheris harnesses in `tests/fuzz`: four minutes on a pull request that touches `src/`, thirty weekly. The harnesses assert properties, not only the absence of crashes: nothing approved for sending by `lookup_threat_intel` is a non-global address, and a labelled credential never survives log redaction |
+| `scorecard.yml` | OpenSSF Scorecard, weekly and on pushes to `main`, published and uploaded to the Security tab |
+
+Every action in these workflows is pinned to a commit, and each workflow starts from a read-only
+token and asks for more per job. On the repository, secret scanning with push protection,
+Dependabot alerts and security updates are on, and `main` requires the six CI checks.
+
+**Verifying a release.** Wheels, sdists and images carry signed build provenance (which workflow,
+commit and runner built them); images also carry an SBOM.
+
+```bash
+gh attestation verify wazuh_mcp_server-<version>-py3-none-any.whl -R alokemajumder/Wazuh-MCP-Server
+gh attestation verify oci://ghcr.io/alokemajumder/wazuh-mcp-server:<version> -R alokemajumder/Wazuh-MCP-Server
+```
+
+This applies to releases after 5.4.0.
+
 `.github/workflows/docker-publish.yml` builds the image, scans it with Trivy (fixable
 HIGH/CRITICAL fail the job) and only then pushes the multi-arch image to GHCR.
 
