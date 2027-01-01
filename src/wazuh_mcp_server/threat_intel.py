@@ -169,6 +169,11 @@ _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _LOW32 = (_NAT64, ipaddress.ip_network("::/96"), ipaddress.ip_network("::ffff:0:0:0/96"))
 
 
+def _printable(text: str) -> str:
+    """Text for a refusal message: control characters out, cut short."""
+    return "".join(c if c.isprintable() else "?" for c in text)[:TEXT_MAX]
+
+
 def _embedded_ipv4(ip) -> List[ipaddress.IPv4Address]:
     """The IPv4 addresses an IPv6 address stands for: mapped, compatible, translated, NAT64, 6to4, Teredo."""
     if ip.version != 6:
@@ -251,10 +256,20 @@ class ThreatIntel:
     def _host_refusal(self, host: str) -> Optional[str]:
         # The host as a client would resolve it: percent-decoded, without the root dot or brackets.
         # "10.0.0.1." and "%31%30.0.0.1" are 10.0.0.1 to a browser and must be to this check.
-        host = unquote(host).strip().strip("[]").rstrip(".").lower()
-        try:
-            ip = ipaddress.ip_address(host)
-        except ValueError:
+        raw = host.strip().strip("[]").rstrip(".").lower()
+        host = unquote(raw).strip().strip("[]").rstrip(".").lower()
+        ip = None
+        # Both spellings: "fd00::1%0e.b1" is an address with a zone as written, and stops being
+        # one when the zone is percent-decoded
+        for form in (host, raw):
+            try:
+                ip = ipaddress.ip_address(form)
+                break
+            except ValueError:
+                continue
+        if ip is None:
+            if ":" in host:
+                return f"{_printable(host)} is an address in a non-standard form"  # no name holds a colon
             labels = host.split(".")
             if _NUMERIC_LABEL.fullmatch(labels[-1]):
                 # No public name ends in a number. What is left are the address spellings that
@@ -263,6 +278,8 @@ class ThreatIntel:
             if self._internal_name(host):
                 return f"{host} is a single-label or internal name"
             return None
+        if getattr(ip, "scope_id", None):
+            return f"{_printable(str(ip))} has a zone identifier, which only means something on this network"
         for candidate in (ip, *_embedded_ipv4(ip)):
             if not candidate.is_global:
                 return f"{candidate} is not a public address (private, loopback, link-local or reserved)"
@@ -273,8 +290,10 @@ class ThreatIntel:
         if indicator_type == "hash":
             return indicator.lower(), None
         if indicator_type == "ip":
-            refusal = self._host_refusal(indicator)
-            return (None, refusal) if refusal else (str(ipaddress.ip_address(indicator)), None)
+            # Checked as parsed: the text and the address it parses to must not be judged apart
+            address = ipaddress.ip_address(indicator.strip())
+            refusal = self._host_refusal(str(address))
+            return (None, refusal) if refusal else (str(address), None)
         if indicator_type == "domain":
             refusal = self._host_refusal(indicator)
             return (None, refusal) if refusal else (indicator.lower().rstrip("."), None)
