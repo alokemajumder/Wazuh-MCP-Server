@@ -43,6 +43,7 @@ It works with Claude, with a local model behind Open WebUI when nothing may leav
 - **Your names and addresses can stay out of the model.** With masking on, internal IPs, hosts, users and domains reach the model as stable tokens that still work as tool arguments. Attacker indicators stay readable.
 - **It can act, with brakes.** Block, isolate, kill, disable and quarantine through Wazuh active response. Every action has a rollback tool and a verification tool, refuses protected targets, needs the separate `wazuh:write` scope, waits for `confirm=true` in production, and is audit-logged.
 - **From alert to detection in one conversation.** Look up why a rule fired, hunt with 12 named hunts, score beaconing, follow an attack along the ATT&CK tactics, then draft a Sigma rule from what you found, test it on your own data and stage it for review.
+- **It remembers what was decided.** Record a triage verdict on a rule for a host, address or user, with the reason, and the next session finds it before it triages the same alert again. Kept on your own Indexer, attributed, append-only, and off until you turn it on.
 - **Patch what is being exploited, not what scores highest.** Open CVEs ranked by CISA KEV and FIRST EPSS evidence, joined to the hosts that have them. The feeds are downloaded whole, so your CVE list never leaves the server.
 - **Runs the way you work.** `wazuh-mcp-server --stdio` for a desktop client or an editor. HTTP with OAuth and OpenID Connect sign-in for a team. A ready vLLM + Open WebUI stack when nothing may leave the network, which is also the default: no outside call is made until you turn one on.
 - **Built to be trusted with a SIEM.** 77 tools, read-only by default, closed input schemas, credentials redacted from every result, over 2,000 tests, and a [security model](#security-model) written down.
@@ -76,8 +77,10 @@ One container between your MCP client and Wazuh. It holds the Wazuh credentials,
 | Area | What you get |
 |------|--------------|
 | **Triage** | Alert search, summaries and period-wide aggregation with no document limit; file integrity events with who changed what; alert trends as a timeline, a comparison of two windows, a baseline with outliers, or a weekday-by-hour heatmap; source countries from Wazuh's own GeoIP data. |
-| **Investigation** | `get_entity_timeline` puts one IP, agent or user in time order across every field that can hold it. `get_attack_chains` ranks hosts, IPs and users by how far their alerts progress along the MITRE ATT&CK tactics. `detect_beaconing` scores how regular a source's alerts are. `run_threat_hunt` runs 12 named hunts, from encoded PowerShell and LSASS access to Kerberoasting and log clearing. |
+| **Investigation** | `get_entity_timeline` puts one IP, agent or user in time order across every field that can hold it. `get_attack_chains` ranks hosts, IPs and users by how far their alerts progress along the MITRE ATT&CK tactics. `detect_beaconing` scores how regular a source's alerts are. `get_targeted_accounts` groups failed logins by the account they were aimed at, shows password spraying, and says whether a login then succeeded. `run_threat_hunt` runs 12 named hunts, from encoded PowerShell and LSASS access to Kerberoasting and log clearing. |
+| **Triage that remembers** | With `WAZUH_TRIAGE_STORE=indexer`, a verdict (false positive, benign, true positive) on a rule for an agent, source IP or user is recorded on the Indexer with who decided it and why, optionally under conditions on decoded fields. The next session reads it before triaging the same alert. Records are appended, never changed, and suppress nothing. |
 | **Detection engineering** | Look up any rule or decoder: what it matches, its level, groups and compliance mappings. Draft a Sigma rule from the alerts a rule actually produced, validate it, run it against your data, and stage it for review. Nothing is installed into Wazuh. |
+| **Sharing what you found** | `export_stix_indicators` writes the hostile IPs, domains, URLs and hashes of an investigation to a STIX 2.1 bundle file for MISP, OpenCTI or another team, with your internal addresses and names left out. `export_wazuh_alerts` writes matching alerts to JSON Lines. Both write to a directory you name and send nothing anywhere. |
 | **Vulnerabilities and inventory** | Optional CISA KEV and FIRST EPSS data on every vulnerability result, and a ranking of open CVEs by exploitation evidence instead of CVSS alone. `check_vulnerability_pipeline` tells "no vulnerabilities" from "not scanned". Fleet-wide searches answer "which hosts have this package" and "which hosts run this process" in one query. |
 | **Compliance** | PCI-DSS, HIPAA, SOX, GDPR, NIST and ISO 27001:2022, with Annex A control detail, domain scores and gap analysis. |
 | **Response** | Block, isolate, kill, disable and quarantine through Wazuh active response, each with a rollback tool and a verification tool. Guard rails refuse loopback, the Manager and protected addresses, and production requires `confirm=true`. |
@@ -165,7 +168,7 @@ docker pull ghcr.io/alokemajumder/wazuh-mcp-server:latest   # tracks main
 docker pull ghcr.io/alokemajumder/wazuh-mcp-server:5.4.0    # latest tagged release
 ```
 
-`latest` is built from `main` and may include changes listed under *Unreleased* in the [changelog](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/CHANGELOG.md). Release images are tagged `5.3.0`, `5.2` and `v5.3.0` (4.3.0 and earlier have no `v`-prefixed tag). Upgrading from 4.x: read [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md) first.
+`latest` is built from `main` and may include changes listed under *Unreleased* in the [changelog](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/CHANGELOG.md). Release images are tagged `5.4.0`, `5.4` and `v5.4.0` (4.3.0 and earlier have no `v`-prefixed tag). Upgrading from 4.x: read [UPGRADING.md](https://github.com/alokemajumder/Wazuh-MCP-Server/blob/main/UPGRADING.md) first.
 
 ```bash
 docker run -d --name wazuh-mcp-server --env-file .env -e MCP_HOST=0.0.0.0 -e ENVIRONMENT=production \
@@ -392,12 +395,16 @@ The server does not call a model. It gives the model you choose a set of tools, 
 | "Is this week worse than last week, and which rules are driving it?" | `get_alert_trends` |
 | "Show me everything 45.155.205.9 did, in order." | `get_entity_timeline` |
 | "Is anything on the network calling out at regular intervals?" | `detect_beaconing` |
+| "Which accounts are being brute-forced or sprayed, and did any of them get in?" | `get_targeted_accounts` |
+| "Have we triaged this rule on this host before, and what did we decide?" | `get_triage_history` (with `WAZUH_TRIAGE_STORE`) |
 | "Hunt for encoded PowerShell over the last 7 days." | `run_threat_hunt` |
 | "Why did rule 5710 fire, and what does it match?" | `search_wazuh_rules` |
 | "Which hosts still have OpenSSL 3.0 installed?" | `search_installed_software` |
 | "Which of our open CVEs are being exploited in the wild?" | `get_vulnerability_priorities` |
 | "Where do we stand on ISO 27001 Annex A?" | `get_iso27001_dashboard`, `get_iso27001_gap_analysis` |
 | "Draft a detection for what that rule has been catching, and test it." | `draft_sigma_rule`, `test_sigma_rule` |
+| "Export the indicators from this incident as STIX for the threat-intel team." | `export_stix_indicators` (needs the `wazuh:write` scope) |
+| "Are any of our staff addresses in a known breach?" | `lookup_credential_exposure` (with `WAZUH_EXPOSURE_LOOKUP=true`) |
 | "Block that address and confirm the block is in place." | `wazuh_block_ip`, `wazuh_check_blocked_ip` (needs the `wazuh:write` scope) |
 
 The 10 guided prompts (alert triage, incident response, brute force, IOC investigation, shift handover and more) chain these into full workflows. The full list is under [Tools](#tools).
